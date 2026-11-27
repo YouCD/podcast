@@ -21,7 +21,9 @@ type Node struct {
 	Aliases    []string `json:"aliases"`
 	// Predicates 用于存储所有动态的谓词，如 "投资", "研发", "隶属"
 	// 键是谓词名，值是对应的边信息切片
-	Predicates map[string][]Edge `json:"predicates,omitempty"`
+	// 注意：必须用 json:"-"，否则 json.Marshal 会把该 map 序列化为
+	// "predicates":{...} 对象键，导致再次反序列化时按边数组解析失败
+	Predicates map[string][]Edge `json:"-"`
 }
 
 // Edge 代表一个带属性的边（谓词）
@@ -31,6 +33,31 @@ type Edge struct {
 	Confidence float64 `json:"confidence"`
 	Evidence   string  `json:"evidence"`
 	Time       string  `json:"time"`
+}
+
+// MarshalJSON 为 Node 实现了自定义的序列化逻辑
+// 谓词以平铺键的形式输出（与 LLM 输出格式一致），避免再次反序列化时格式不匹配
+func (n Node) MarshalJSON() ([]byte, error) {
+	obj := make(map[string]any, 4+len(n.Predicates))
+	if n.Uid != "" {
+		obj["uid"] = n.Uid
+	}
+	if n.Name != "" {
+		obj["name"] = n.Name
+	}
+	if n.DgraphType != "" {
+		obj["dgraph.type"] = n.DgraphType
+	}
+	if len(n.Aliases) > 0 {
+		obj["aliases"] = n.Aliases
+	}
+	for predicate, edges := range n.Predicates {
+		if len(edges) == 0 {
+			continue
+		}
+		obj[predicate] = edges
+	}
+	return json.Marshal(obj)
 }
 
 // UnmarshalJSON 为 Node 实现了自定义的 JSON 解析逻辑
@@ -53,7 +80,16 @@ func (n *Node) UnmarshalJSON(data []byte) error {
 		Rest: make(map[string]json.RawMessage),
 	}
 
-	// 3. 将已知的字段解析到辅助结构体中
+	// 3. 确保 Predicates map 已初始化（解析前先清空，避免复用结构体时重复添加）
+	if n.Predicates == nil {
+		n.Predicates = make(map[string][]Edge)
+	} else {
+		for k := range n.Predicates {
+			delete(n.Predicates, k)
+		}
+	}
+
+	// 4. 将已知的字段解析到辅助结构体中
 	for key, value := range allFields {
 		switch key {
 		case "uid":
@@ -72,29 +108,32 @@ func (n *Node) UnmarshalJSON(data []byte) error {
 			if err := json.Unmarshal(value, &aux.Aliases); err != nil {
 				return err
 			}
+		case "predicates":
+			// 兼容历史数据：早期版本把谓词序列化成了
+			// "predicates":{"研发":[...]} 这种对象形式
+			var pred map[string][]Edge
+			if err := json.Unmarshal(value, &pred); err != nil {
+				return fmt.Errorf("failed to unmarshal predicates object: %w", err)
+			}
+			for predicateName, edges := range pred {
+				if len(edges) == 0 {
+					continue
+				}
+				n.Predicates[predicateName] = edges
+			}
 		default:
 			// 将所有未知字段存入 Rest map
 			aux.Rest[key] = value
 		}
 	}
 
-	// 4. 将辅助结构体的值赋给当前 Node
+	// 5. 将辅助结构体的值赋给当前 Node
 	n.Uid = aux.Uid
 	n.Name = aux.Name
 	n.DgraphType = aux.DgraphType
 	n.Aliases = aux.Aliases
 
-	// 确保 Predicates map 已初始化
-	if n.Predicates == nil {
-		n.Predicates = make(map[string][]Edge)
-	} else {
-		// 清空现有数据，避免重复添加
-		for k := range n.Predicates {
-			delete(n.Predicates, k)
-		}
-	}
-
-	// 5. 解析剩余的动态字段（谓词）
+	// 6. 解析剩余的动态字段（谓词）
 	for predicateName, rawEdges := range aux.Rest {
 		var edges []Edge
 		if err := json.Unmarshal(rawEdges, &edges); err != nil {
@@ -267,5 +306,6 @@ type DgraphCategories struct {
 }
 type DgraphResp struct {
 	Nodes []*DgraphNode `json:"nodes,omitempty"`
-	Edges []*DgraphEdge `json:"edges,omitempty"`
+	// 不能用 omitempty：无边时前端会拿到 undefined.edges 直接崩溃，必须显式输出 edges: []
+	Edges []*DgraphEdge `json:"edges"`
 }

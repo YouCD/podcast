@@ -197,8 +197,8 @@ function updateChart() {
               name: node.name,
               category: typeSet.indexOf(node["dgraph.type"]),
             })),
-            // 👇 处理 edges 数据，确保包含 name
-            edges: props.dgraphResponse.edges.map((edge) => ({
+            // 👇 处理 edges 数据，确保包含 name（edges 可能缺失，防御性兜底）
+            edges: (props.dgraphResponse.edges || []).map((edge) => ({
               source: edge.source,
               target: edge.target,
               value: edge.value,

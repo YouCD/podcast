@@ -209,6 +209,9 @@ func (r *RssHandler) GetLLMHTMLByID(c *gin.Context) {
 }
 
 func (r *RssHandler) dgraphResp(ctx context.Context, dgraphStr string) (*types.DgraphResp, error) {
+	if strings.TrimSpace(dgraphStr) == "" {
+		return nil, nil
+	}
 	var payload types.DgraphPayload
 	err := json.Unmarshal([]byte(dgraphStr), &payload)
 	if err != nil {

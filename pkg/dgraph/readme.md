@@ -5,18 +5,14 @@
 {
   all_data(func: has(name)) {
     uid
-    name
-    aliases
     dgraph.type
     expand(_all_) {
       uid
-      name
       dgraph.type
       expand(_all_)
     }
   }
 }
-
 ```
 * 查询所有的 类型
 

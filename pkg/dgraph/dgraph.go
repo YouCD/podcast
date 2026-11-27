@@ -837,15 +837,14 @@ func (d *Dgraph) Query(ctx context.Context, dql string) (*types.DgraphResp, erro
 		n = append(n, node)
 	}
 	var r types.DgraphResp
-	var hasData bool
 	if len(n) > 0 {
 		r.Nodes = n
 	}
-	if len(edges) > 0 {
-		r.Edges = edges
-		hasData = true
-	}
-	if !hasData {
+	// edges 在函数开头已初始化为非 nil 空切片，显式赋值保证 JSON 输出 edges: [] 而非 null
+	r.Edges = edges
+	// 无节点才是真正的“无数据”（实体不存在于图库）；
+	// 节点存在但无边属于合法的孤立节点，应正常返回
+	if len(n) == 0 {
 		return nil, fmt.Errorf("no data found")
 	}
 	return &r, nil
