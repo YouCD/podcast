@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useTemplateStore } from "@/stores/template";
 import type {
   CreateTemplateRequest,
   UpdateTemplateRequest,
 } from "@/types/types";
-import notificationService from "@/components/Notification/notificationService";
 import { getTruncatedData } from "@/util/tools.ts";
 
 // 使用store
@@ -28,14 +28,14 @@ const formData = ref({
 const loadData = async () => {
   const success = await templateStore.loadTemplates();
   if (!success) {
-    notificationService.error("加载Template列表失败");
+    ElMessage.error("加载Template列表失败");
   }
 };
 
 // 创建Template
 const handleCreate = async () => {
   if (!formData.value.key_name.trim() || !formData.value.data.trim()) {
-    notificationService.warning("请输入完整的Template信息");
+    ElMessage.warning("请输入完整的Template信息");
     return;
   }
 
@@ -46,11 +46,11 @@ const handleCreate = async () => {
 
   const result = await templateStore.createNewTemplate(requestData);
   if (result) {
-    notificationService.success("Template创建成功");
+    ElMessage.success("Template创建成功");
     showCreateForm.value = false;
     resetForm();
   } else {
-    notificationService.error("Template创建失败");
+    ElMessage.error("Template创建失败");
   }
 };
 
@@ -67,7 +67,7 @@ const handleUpdate = async () => {
   if (!editingId.value) return;
 
   if (!formData.value.key_name.trim() || !formData.value.data.trim()) {
-    notificationService.warning("请输入完整的Template信息");
+    ElMessage.warning("请输入完整的Template信息");
     return;
   }
 
@@ -81,23 +81,31 @@ const handleUpdate = async () => {
     requestData,
   );
   if (result) {
-    notificationService.success("Template更新成功");
+    ElMessage.success("Template更新成功");
     showEditForm.value = false;
     resetForm();
   } else {
-    notificationService.error("Template更新失败");
+    ElMessage.error("Template更新失败");
   }
 };
 
 // 删除Template
 const handleDelete = async (id: number) => {
-  if (!confirm("确定要删除这个Template吗？")) return;
+  try {
+    await ElMessageBox.confirm("确定要删除这个Template吗？", "提示", {
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+    });
+  } catch {
+    return; // 用户取消
+  }
 
   const success = await templateStore.deleteExistingTemplate(id);
   if (success) {
-    notificationService.success("Template删除成功");
+    ElMessage.success("Template删除成功");
   } else {
-    notificationService.error("Template删除失败");
+    ElMessage.error("Template删除失败");
   }
 };
 
@@ -150,7 +158,7 @@ export default defineComponent({
     // 在 beforeRouteEnter 内部使用 useUserStore
     const userStore = useUserStore();
     if (!userStore.isValidAuth) {
-      notificationService.error("请先登录后再使用此功能");
+      ElMessage.error("请先登录后再使用此功能");
       console.warn("认证失败，令牌可能已过期");
       next("/"); // 使用 next 跳转，而不是 router.push
       return;
@@ -165,29 +173,28 @@ export default defineComponent({
     <!-- 头部 -->
     <div class="header">
       <h1>HTML模板管理</h1>
-      <button
-        class="button primary"
-        @click="showCreateForm = true"
-        :disabled="templateStore.loading"
-      >
-        {{ templateStore.loading ? "加载中..." : "新建Template" }}
-      </button>
+      <el-button type="primary" :loading="templateStore.loading" @click="showCreateForm = true">
+        新建Template
+      </el-button>
     </div>
 
     <!-- 错误提示 -->
-    <div v-if="templateStore.error" class="error-message">
-      {{ templateStore.error }}
-      <button @click="templateStore.clearError()" class="close-btn">×</button>
-    </div>
+    <el-alert
+      v-if="templateStore.error"
+      class="error-message"
+      type="error"
+      :title="templateStore.error"
+      show-icon
+      closable
+      @close="templateStore.clearError()"
+    />
 
     <!-- 加载状态 -->
-    <div v-if="templateStore.loading" class="loading">加载中...</div>
+    <el-skeleton v-if="templateStore.loading" :rows="6" animated />
 
     <!-- Template列表 -->
     <div v-else class="template-list">
-      <div v-if="!templateStore.hasTemplates" class="empty-state">
-        暂无Template数据
-      </div>
+      <el-empty v-if="!templateStore.hasTemplates" description="暂无Template数据" />
 
       <div
         v-for="template in templateStore.templates"
@@ -197,18 +204,8 @@ export default defineComponent({
         <div class="template-header">
           <h3>{{ template.key_name }}</h3>
           <div class="template-actions">
-            <button
-              class="button secondary small"
-              @click="handleEdit(template)"
-            >
-              编辑
-            </button>
-            <button
-              class="button danger small"
-              @click="handleDelete(template.id)"
-            >
-              删除
-            </button>
+            <el-button size="small" plain @click="handleEdit(template)">编辑</el-button>
+            <el-button size="small" type="danger" plain @click="handleDelete(template.id)">删除</el-button>
           </div>
         </div>
         <div class="template-content">
@@ -235,73 +232,59 @@ export default defineComponent({
       </div>
     </div>
 
-    <!-- 创建Template模态框 -->
-    <div v-if="showCreateForm" class="modal-overlay" @click="handleCancel">
-      <div class="modal-content" @click.stop>
-        <div class="modal-header">
-          <h2>新建HTML模板</h2>
-          <button class="close-btn" @click="handleCancel">×</button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>Key Name:</label>
-            <input
-              v-model="formData.key_name"
-              type="text"
-              placeholder="请输入Key Name"
-              class="form-input"
-            />
-          </div>
-          <div class="form-group">
-            <label>HTML模板内容:</label>
-            <textarea
-              v-model="formData.data"
-              placeholder="请输入HTML模板内容"
-              class="form-textarea"
-              rows="15"
-            ></textarea>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="button secondary" @click="handleCancel">取消</button>
-          <button class="button primary" @click="handleCreate">创建</button>
-        </div>
-      </div>
-    </div>
+    <!-- 创建Template对话框 -->
+    <el-dialog
+      v-model="showCreateForm"
+      title="新建HTML模板"
+      width="600px"
+      :close-on-click-modal="false"
+      @close="resetForm"
+    >
+      <el-form label-position="top">
+        <el-form-item label="Key Name">
+          <el-input v-model="formData.key_name" placeholder="请输入Key Name" />
+        </el-form-item>
+        <el-form-item label="HTML模板内容">
+          <el-input
+            v-model="formData.data"
+            type="textarea"
+            :rows="15"
+            placeholder="请输入HTML模板内容"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="handleCancel">取消</el-button>
+        <el-button type="primary" @click="handleCreate">创建</el-button>
+      </template>
+    </el-dialog>
 
-    <!-- 编辑Template模态框 -->
-    <div v-if="showEditForm" class="modal-overlay" @click="handleCancel">
-      <div class="modal-content" @click.stop>
-        <div class="modal-header">
-          <h2>编辑HTML模板</h2>
-          <button class="close-btn" @click="handleCancel">×</button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>Key Name:</label>
-            <input
-              v-model="formData.key_name"
-              type="text"
-              placeholder="请输入Key Name"
-              class="form-input"
-            />
-          </div>
-          <div class="form-group">
-            <label>HTML模板内容:</label>
-            <textarea
-              v-model="formData.data"
-              placeholder="请输入HTML模板内容"
-              class="form-textarea"
-              rows="15"
-            ></textarea>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="button secondary" @click="handleCancel">取消</button>
-          <button class="button primary" @click="handleUpdate">更新</button>
-        </div>
-      </div>
-    </div>
+    <!-- 编辑Template对话框 -->
+    <el-dialog
+      v-model="showEditForm"
+      title="编辑HTML模板"
+      width="600px"
+      :close-on-click-modal="false"
+      @close="resetForm"
+    >
+      <el-form label-position="top">
+        <el-form-item label="Key Name">
+          <el-input v-model="formData.key_name" placeholder="请输入Key Name" />
+        </el-form-item>
+        <el-form-item label="HTML模板内容">
+          <el-input
+            v-model="formData.data"
+            type="textarea"
+            :rows="15"
+            placeholder="请输入HTML模板内容"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="handleCancel">取消</el-button>
+        <el-button type="primary" @click="handleUpdate">更新</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -310,6 +293,8 @@ export default defineComponent({
   max-width: 1200px;
   margin: 0 auto;
   padding: 20px;
+  min-height: 100vh;
+  color: var(--color-text);
 }
 
 .header {
@@ -325,41 +310,12 @@ export default defineComponent({
 }
 
 .error-message {
-  background-color: #fee;
-  border: 1px solid #fcc;
-  color: #c33;
-  padding: 10px;
-  border-radius: 4px;
   margin-bottom: 20px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  font-size: 20px;
-  cursor: pointer;
-  color: #c33;
-}
-
-.loading {
-  text-align: center;
-  padding: 40px;
-  color: var(--color-text);
 }
 
 .template-list {
   display: grid;
   gap: 20px;
-}
-
-.empty-state {
-  text-align: center;
-  padding: 60px;
-  color: var(--color-text);
-  font-size: 18px;
 }
 
 .template-item {
@@ -394,17 +350,17 @@ export default defineComponent({
   cursor: pointer;
   position: relative;
   transition: all 0.3s ease;
-  color: gray;
+  color: var(--color-text);
 }
 
 .content-display:hover {
-  background-color: #f0f0f0;
+  background-color: var(--color-code-hover);
 }
 
 .template-content pre {
   white-space: pre-wrap;
   word-wrap: break-word;
-  background: #f5f5f5;
+  background: var(--color-code-bg);
   padding: 15px;
   border-radius: 4px;
   font-family: monospace;
@@ -413,19 +369,25 @@ export default defineComponent({
   margin: 0;
 }
 
+/* highlight.js 亮色主题的代码块背景在暗色下会是亮色孤岛，跟随主题令牌 */
+.template-content :deep(.hljs) {
+  background: var(--color-code-bg);
+  color: var(--color-text);
+}
+
 .expand-indicator {
   text-align: center;
   padding: 8px;
-  color: #007bff;
+  color: var(--el-color-primary);
   font-size: 12px;
   font-weight: bold;
-  background: #e9f5ff;
+  background: var(--el-color-primary-light-9);
   border-radius: 0 0 4px 4px;
   transition: all 0.3s ease;
 }
 
 .content-display:hover .expand-indicator {
-  background: #d0e8ff;
+  background: var(--el-color-primary-light-8);
 }
 
 .template-meta {
@@ -433,121 +395,6 @@ export default defineComponent({
   gap: 20px;
   font-size: 12px;
   color: var(--color-text);
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  background: white;
-  border-radius: 8px;
-  width: 90%;
-  max-width: 600px;
-  max-height: 90vh;
-  overflow-y: auto;
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px;
-  border-bottom: 1px solid #eee;
-}
-
-.modal-header h2 {
-  margin: 0;
-}
-
-.modal-body {
-  padding: 20px;
-}
-
-.form-group {
-  margin-bottom: 20px;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 5px;
-  font-weight: bold;
-}
-
-.form-input,
-.form-textarea {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  font-size: 14px;
-}
-
-.form-textarea {
-  resize: vertical;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 20px;
-  border-top: 1px solid #eee;
-}
-
-.button {
-  padding: 10px 20px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s ease;
-}
-
-.button.primary {
-  background: #007bff;
-  color: white;
-}
-
-.button.primary:hover {
-  background: #0056b3;
-}
-
-.button.secondary {
-  background: #6c757d;
-  color: white;
-}
-
-.button.secondary:hover {
-  background: #545b62;
-}
-
-.button.danger {
-  background: #dc3545;
-  color: white;
-}
-
-.button.danger:hover {
-  background: #c82333;
-}
-
-.button.small {
-  padding: 5px 10px;
-  font-size: 12px;
-}
-
-.button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 @media (max-width: 768px) {

@@ -1,51 +1,44 @@
 <script setup lang="ts">
-import notificationService from "../components/Notification/notificationService";
+import { ElMessage } from "element-plus";
+
+type DemoType = "success" | "error" | "warning" | "info";
+
+function show(type: DemoType, message: string, duration: number = 3000) {
+  ElMessage({ type, message, duration });
+}
 </script>
 
 <template>
   <div class="demo-container">
-    <h1>Notification 组件演示</h1>
+    <h1>ElMessage 组件演示</h1>
     <div class="button-group">
-      <button @click="() => notificationService.success('这是一条成功的消息')">
+      <el-button type="success" @click="show('success', '这是一条成功的消息')">
         成功通知
-      </button>
-      <button @click="() => notificationService.error('这是一条错误的消息')">
+      </el-button>
+      <el-button type="danger" @click="show('error', '这是一条错误的消息')">
         错误通知
-      </button>
-      <button @click="() => notificationService.warning('这是一条警告的消息')">
+      </el-button>
+      <el-button type="warning" @click="show('warning', '这是一条警告的消息')">
         警告通知
-      </button>
-      <button @click="() => notificationService.info('这是一条信息提示')">
+      </el-button>
+      <el-button type="info" @click="show('info', '这是一条信息提示')">
         信息通知
-      </button>
+      </el-button>
 
-      <button
-        @click="
-          () =>
-            notificationService.success('这条消息不会自动关闭', { duration: 0 })
-        "
-      >
+      <el-button @click="show('success', '这条消息不会自动关闭', 0)">
         常驻通知
-      </button>
+      </el-button>
 
-      <button
-        @click="
-          () =>
-            notificationService.info('这条消息会很快消失', { duration: 1000 })
-        "
-      >
+      <el-button @click="show('info', '这条消息会很快消失', 1000)">
         快速消失
-      </button>
+      </el-button>
     </div>
 
     <div class="instructions">
       <h2>使用说明</h2>
-      <p>
-        1. Notification 组件已经全局注册，在任何组件中都可以通过
-        notificationService 使用
-      </p>
-      <p>2. 支持四种类型的通知: success, error, warning, info</p>
-      <p>3. 可以设置自动关闭时间，设置为 0 则不自动关闭</p>
+      <p>1. ElMessage 是 Element Plus 全局消息提示，在任何地方都可以直接调用</p>
+      <p>2. 支持四种类型: success, error, warning, info</p>
+      <p>3. 可以设置自动关闭时间（毫秒），设置为 0 则不自动关闭</p>
       <p>4. 用户可以手动关闭通知</p>
     </div>
   </div>
@@ -63,21 +56,6 @@ import notificationService from "../components/Notification/notificationService"
   flex-wrap: wrap;
   gap: 10px;
   margin: 20px 0;
-}
-
-button {
-  padding: 10px 15px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  background-color: #42b983;
-  color: white;
-  font-size: 14px;
-  transition: background-color 0.3s;
-}
-
-button:hover {
-  background-color: #359c6d;
 }
 
 .instructions {

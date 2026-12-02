@@ -1,5 +1,4 @@
 import { createRouter, createWebHashHistory } from "vue-router";
-import HomeView from "../views/HomeView.vue";
 import LLMHtmlView from "@/views/LLMHtmlView.vue";
 import ReadListView from "@/views/ReadListView.vue";
 import LLMReportView from "@/views/LLMReportView.vue";
@@ -12,18 +11,17 @@ const router = createRouter({
   routes: [
     {
       path: "/",
-      name: "home",
-      component: HomeView,
+      name: "read_list",
+      component: ReadListView,
+    },
+    {
+      path: "/read_list",
+      redirect: "/",
     },
     {
       path: "/llm_html/:id?",
       name: "llm_html",
       component: LLMHtmlView,
-    },
-    {
-      path: "/read_list",
-      name: "read_list",
-      component: ReadListView,
     },
     {
       path: "/llm_report",

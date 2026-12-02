@@ -2,93 +2,64 @@
   <main>
     <div class="header">
       <div class="menu-container">
-        <a class="menu-button" @click="toggleMenu">☰</a>
-        <div v-if="showMenu" class="menu-dropdown">
-          <div class="menu-item" @click="handleMenuClick('login')">
-            <span class="menu-icon">
-              <span class="iconfont">&#xe8ef;</span>
-            </span>
-            <span class="login-button" v-if="!isValidAuth">登录</span>
-            <a class="login-button" v-if="isValidAuth">{{
-              tokenPayload?.name
-            }}</a>
-          </div>
-          <div
-            class="menu-item"
-            v-if="isValidAuth"
-            @click="handleMenuClick('ai')"
-          >
-            <span class="menu-icon">
-              <span class="iconfont">&#xe69a;</span>
-            </span>
-            <span>AI</span>
-          </div>
-          <div
-            class="menu-item"
-            v-if="isValidAuth"
-            @click="handleMenuClick('template')"
-          >
-            <span class="menu-icon">
-              <span class="iconfont">&#xe631;</span>
-            </span>
-            <span>模板</span>
-          </div>
-          <div
-            class="menu-item"
-            v-if="isValidAuth"
-            @click="handleMenuClick('prompt')"
-          >
-            <span class="menu-icon">
-              <span class="iconfont">&#xe647;</span>
-            </span>
-            <span>Prompt</span>
-          </div>
-
-          <div class="menu-divider"></div>
-          <div class="menu-item" @click="handleMenuClick('logout')">
-            <span class="menu-icon">
-              <span class="iconfont">&#xe8ef;</span>
-            </span>
-            <span>退出登录</span>
-          </div>
-        </div>
+        <el-dropdown trigger="click" @command="handleMenuClick">
+          <button class="menu-button" aria-label="菜单">☰</button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="login">
+                <el-icon><User /></el-icon>{{ isValidAuth ? tokenPayload?.name : "登录" }}
+              </el-dropdown-item>
+              <el-dropdown-item v-if="isValidAuth" command="ai">
+                <el-icon><ChatDotRound /></el-icon>AI
+              </el-dropdown-item>
+              <el-dropdown-item v-if="isValidAuth" command="template">
+                <el-icon><Collection /></el-icon>模板
+              </el-dropdown-item>
+              <el-dropdown-item v-if="isValidAuth" command="prompt">
+                <el-icon><EditPen /></el-icon>Prompt
+              </el-dropdown-item>
+              <el-dropdown-item divided command="logout">
+                <el-icon><SwitchButton /></el-icon>退出登录
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </div>
     <LoadingView2 v-if="showNodata" />
-    <div class="center-container" v-if="!hasRss && !showNodata">暂无数据</div>
+    <el-empty v-if="!hasRss && !showNodata" description="暂无数据" />
 
-    <!-- 登录模态框 -->
-    <div v-if="showLoginModal" class="modal-overlay" @click="closeLoginModal">
-      <div class="modal-content" @click.stop>
-        <div class="modal-header">
-          <h3>用户登录</h3>
-          <button class="close-button" @click="closeLoginModal">×</button>
-        </div>
-        <form @submit.prevent="handleLoginSubmit" class="login-form">
-          <div class="input-group">
-            <label for="username">用户名</label>
-            <input
-              id="username"
-              v-model="loginForm.name"
-              type="text"
-              placeholder="请输入用户名"
-              required
-            />
-          </div>
-          <div class="input-group">
-            <label for="password">密码</label>
-            <input
-              id="password"
-              v-model="loginForm.password"
-              type="password"
-              placeholder="请输入密码"
-              required
-            />
-          </div>
-          <button type="submit" class="submit-button">登录</button>
-        </form>
-      </div>
-    </div>
+    <!-- 登录对话框 -->
+    <el-dialog
+      v-model="showLoginModal"
+      class="home-logindlg"
+      title="用户登录"
+      width="380px"
+      :close-on-click-modal="false"
+      @close="closeLoginModal"
+    >
+      <el-form label-position="top" @submit.prevent="handleLoginSubmit">
+        <el-form-item label="用户名">
+          <el-input
+            v-model="loginForm.name"
+            placeholder="请输入用户名"
+            autocomplete="username"
+          />
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input
+            v-model="loginForm.password"
+            type="password"
+            show-password
+            placeholder="请输入密码"
+            autocomplete="current-password"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" native-type="submit" class="submit-full">登录</el-button>
+        </el-form-item>
+      </el-form>
+    </el-dialog>
     <template
       v-for="[categoryName, posts] in Array.from(rssMap.entries())"
       :key="categoryName"
@@ -162,11 +133,18 @@
 <script setup lang="ts">
 // 组件卸载时移除事件监听
 import { onErrorCaptured, onMounted, onUnmounted, ref } from "vue";
+import { ElMessage } from "element-plus";
+import {
+  ChatDotRound,
+  Collection,
+  EditPen,
+  SwitchButton,
+  User,
+} from "@element-plus/icons-vue";
 import type { Rss, status } from "@/types/types.ts";
 import router from "@/router";
 import { fetchRssStatus, sendTimeStay } from "@/api/rss";
 import LoadingView2 from "@/components/LoadingView2.vue";
-import notificationService from "@/components/Notification/notificationService.ts";
 import MainView from "@/components/MainView.vue";
 import { storeToRefs } from "pinia";
 import useCategoryStore from "@/stores/rss.ts";
@@ -208,14 +186,8 @@ const showNodata = ref<boolean>(true);
 const showFloatingButton = ref<boolean>(false);
 const isLongPressed = ref(false);
 const clickedItem = ref<number | null>(null);
-const showMenu = ref(false);
-
-const toggleMenu = () => {
-  showMenu.value = !showMenu.value;
-};
 
 const handleMenuClick = (action: string) => {
-  showMenu.value = false;
   switch (action) {
     case "login":
       if (!isValidAuth.value) {
@@ -236,34 +208,10 @@ const handleMenuClick = (action: string) => {
     case "logout":
       userStore.logout();
       router.push("/");
-      notificationService.success("已退出登录", { duration: 3000 });
+      ElMessage.success("已退出登录");
       break;
   }
 };
-
-// 点击外部区域关闭菜单
-const handleClickOutside = (event: MouseEvent) => {
-  const menuElement = document.querySelector(".menu-dropdown");
-  const buttonElement = document.querySelector(".menu-button");
-
-  if (
-    menuElement &&
-    buttonElement &&
-    !menuElement.contains(event.target as Node) &&
-    !buttonElement.contains(event.target as Node)
-  ) {
-    showMenu.value = false;
-  }
-};
-
-// 监听点击事件
-onMounted(() => {
-  document.addEventListener("click", handleClickOutside);
-});
-
-onUnmounted(() => {
-  document.removeEventListener("click", handleClickOutside);
-});
 
 // ========== 错误捕获（新增） ==========
 onErrorCaptured(() => false);
@@ -308,7 +256,7 @@ const handleLoginSubmit = async () => {
 
     if (tokenInfo.success && tokenInfo.token) {
       // 将token保存到本地存储
-      notificationService.success("登录成功", { duration: 3000 });
+      ElMessage.success("登录成功");
       showLoginModal.value = false;
       // 清空表单
       loginForm.value = { name: "", password: "" };
@@ -316,17 +264,15 @@ const handleLoginSubmit = async () => {
       console.log("tokenInfo:", tokenInfo);
       console.log("isValidAuth:", isValidAuth);
     } else {
-      notificationService.error(tokenInfo.message || "登录失败", {
-        duration: 3000,
-      });
+      ElMessage.error(tokenInfo.message || "登录失败");
     }
   } catch (error) {
     console.error("登录错误:", error);
-    notificationService.error("登录失败，请重试", { duration: 3000 });
+    ElMessage.error("登录失败，请重试");
   }
 };
 
-// 关闭登录模态框
+// 关闭登录对话框
 const closeLoginModal = () => {
   showLoginModal.value = false;
   loginForm.value = { name: "", password: "" };
@@ -422,7 +368,7 @@ const deletePost = async (post: Rss) => {
   store.removeRssItem(post.categories, post.id);
 
   // 同时也要从已播放的播客集合中删除
-  notificationService.info("已添加到已读列表", { duration: 3000 });
+  ElMessage.info("已添加到已读列表");
   await sendTimeStay({ md5: post.md5 as string, time_stay: 1 });
 };
 
@@ -450,6 +396,14 @@ main {
   flex-direction: column;
   width: 100%;
   gap: 1.5rem;
+  /* Element Plus 主色跟随页面紫色 */
+  --el-color-primary: #667eea;
+  --el-color-primary-light-3: #8b9cf0;
+  --el-color-primary-light-5: #a7b5f3;
+  --el-color-primary-light-7: #c6cff8;
+  --el-color-primary-light-8: #d9e0fa;
+  --el-color-primary-light-9: #eceffb;
+  --el-color-primary-dark-2: #5165c2;
 }
 
 /* 页头 */
@@ -556,15 +510,6 @@ main {
   white-space: nowrap;
 }
 
-/* 加载动画样式 */
-.center-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 80vh;
-  color: white;
-}
-
 /* 菜单 */
 .menu-container {
   position: relative;
@@ -580,6 +525,8 @@ main {
   display: flex;
   align-items: center;
   justify-content: center;
+  background: none;
+  border: none;
 }
 
 .menu-button:hover {
@@ -593,221 +540,6 @@ main {
 
 .menu-button:active {
   transform: scale(0.95);
-}
-
-.menu-dropdown {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  background: linear-gradient(
-    135deg,
-    rgba(102, 126, 234, 0.95) 0%,
-    rgba(118, 75, 162, 0.95) 100%
-  );
-  border-radius: 8px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
-  min-width: 180px;
-  z-index: 1000;
-  animation: slideDown 0.2s ease-out;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  overflow: hidden;
-  backdrop-filter: blur(15px);
-}
-
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.menu-item {
-  padding: 12px 16px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  transition: all 0.2s ease;
-  font-size: 14px;
-  color: white;
-  font-weight: 500;
-}
-
-.menu-item:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.menu-item:active {
-  background: rgba(255, 255, 255, 0.3);
-}
-
-.menu-icon {
-  font-size: 16px;
-  width: 20px;
-  text-align: center;
-}
-
-.menu-divider {
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.4),
-    transparent
-  );
-  margin: 4px 16px;
-}
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .menu-dropdown {
-    min-width: 160px;
-    right: -10px;
-  }
-
-  .menu-item {
-    padding: 10px 14px;
-    font-size: 13px;
-  }
-}
-
-/* 登入按钮 */
-.login-button {
-  cursor: pointer;
-  backdrop-filter: blur(10px);
-  transition: all 0.3s ease;
-  z-index: 20;
-}
-
-/*
-.login-button:hover {
-  background: rgba(255, 255, 255, 0.3);
-  transform: scale(1.05);
-}
-
-.login-button:active {
-  transform: scale(0.98);
-}
- */
-/* 登录模态框 */
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  width: 90%;
-  max-width: 400px;
-  overflow: hidden;
-  animation: modalAppear 0.3s ease-out;
-}
-
-@keyframes modalAppear {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1.5rem 1.5rem 0 1.5rem;
-  border-bottom: 1px solid #eee;
-}
-
-.modal-header h3 {
-  margin: 0;
-  color: #333;
-}
-
-.close-button {
-  background: none;
-  border: none;
-  font-size: 1.5rem;
-  cursor: pointer;
-  color: #999;
-  padding: 0;
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.close-button:hover {
-  color: #333;
-}
-
-.login-form {
-  padding: 1.5rem;
-}
-
-.input-group {
-  margin-bottom: 1rem;
-}
-
-.input-group label {
-  display: block;
-  margin-bottom: 0.5rem;
-  color: #555;
-  font-weight: 500;
-}
-
-.input-group input {
-  width: 100%;
-  padding: 0.75rem;
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  font-size: 1rem;
-  box-sizing: border-box;
-}
-
-.input-group input:focus {
-  outline: none;
-  border-color: #667eea;
-  box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.2);
-}
-
-.submit-button {
-  width: 100%;
-  padding: 0.75rem;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  border: none;
-  border-radius: 6px;
-  font-size: 1rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: opacity 0.2s;
-}
-
-.submit-button:hover {
-  opacity: 0.9;
-}
-
-.submit-button:active {
-  opacity: 0.8;
 }
 
 /* 1. 把滚动权完全交给浏览器 */
@@ -828,4 +560,19 @@ main {
   align-items: center;
   color: white;
 }
+</style>
+
+<style>
+/* 登录对话框 teleport 到 body，主色需在弹窗根节点上设置 */
+.home-logindlg.el-dialog {
+  border-radius: 12px;
+  --el-color-primary: #667eea;
+  --el-color-primary-light-3: #8b9cf0;
+  --el-color-primary-light-5: #a7b5f3;
+  --el-color-primary-light-7: #c6cff8;
+  --el-color-primary-light-8: #d9e0fa;
+  --el-color-primary-light-9: #eceffb;
+  --el-color-primary-dark-2: #5165c2;
+}
+.home-logindlg .submit-full { width: 100%; }
 </style>

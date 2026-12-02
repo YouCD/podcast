@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRoute } from "vue-router";
+import { ArrowDown, ArrowUp } from "@element-plus/icons-vue";
 import {
   computed,
   createVNode,
@@ -352,22 +353,24 @@ onBeforeMount(async () => {
 
   <!-- PC端导航按钮 -->
   <div class="navigation-buttons" :style="{ top: isPC ? '50%' : '56%' }">
-    <button
+    <el-button
       v-if="showPreviousButton"
+      circle
       class="nav-button"
       @click="doLoadPrevious"
       title="上一条 (↑)"
     >
-      <span class="iconfont">&#xe63c;</span>
-    </button>
-    <button
+      <el-icon><ArrowUp /></el-icon>
+    </el-button>
+    <el-button
       v-if="showNextButton"
+      circle
       class="nav-button"
       @click="doLoadNext"
       title="下一条 (↓)"
     >
-      <span class="iconfont">&#xe63d;</span>
-    </button>
+      <el-icon><ArrowDown /></el-icon>
+    </el-button>
   </div>
 
   <!-- 底部悬停提示 -->
@@ -451,6 +454,17 @@ onBeforeMount(async () => {
   -webkit-tap-highlight-color: transparent;
   outline: none;
   user-select: none;
+  /* 覆盖 Element Plus 按钮默认底色/边框，保留渐变外观 */
+  --el-button-bg-color: transparent;
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: transparent;
+  --el-button-hover-border-color: transparent;
+  --el-button-active-bg-color: transparent;
+  --el-button-active-border-color: transparent;
+}
+
+.nav-button :deep(.el-icon) {
+  font-size: 18px;
 }
 
 .nav-button:hover {

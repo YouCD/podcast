@@ -19,11 +19,13 @@
   "dependencies": {
     "@apollo/client": "^3.14.0",
     "@devui-design/icons": "^1.4.0",
+    "@element-plus/icons-vue": "^2.3.2",
     "@highlightjs/vue-plugin": "^2.1.0",
     "@matechat/core": "^1.11.1",
     "@microsoft/fetch-event-source": "^2.0.1",
     "dompurify": "3.3.2",
     "echarts": "^6.0.0",
+    "element-plus": "^2.8.5",
     "graphql": "^16.12.0",
     "highlight.js": "^11.11.1",
     "html2canvas": "^1.4.1",

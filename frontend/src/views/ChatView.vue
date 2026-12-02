@@ -17,13 +17,15 @@
         <div class="sidebar-header">
           <img src="/assets/favicon.png" alt="PodCast" width="40" height="40" />
           <!-- 移动端关闭按钮 -->
-          <button
+          <el-button
             v-if="isMobile"
+            circle
             class="sidebar-close-btn"
+            aria-label="关闭会话列表"
             @click="toggleSidebar(false)"
           >
-            <span class="iconfont" style="font-size: 25px">&#xe608;</span>
-          </button>
+            <el-icon><Close /></el-icon>
+          </el-button>
         </div>
         <!--        <hr style="color: #d9d9d9" />-->
         <div class="session-list">
@@ -35,9 +37,9 @@
               :key="item.session_id"
               v-memo="[item.session_id]"
             >
-              <button class="custom-button" @click="fetchMsg(item.session_id)">
+              <el-button class="custom-button" text @click="fetchMsg(item.session_id)">
                 {{ item.title }}
-              </button>
+              </el-button>
             </div>
           </div>
 
@@ -51,9 +53,9 @@
               v-for="item in groupedSessions.sevenDays"
               :key="item.session_id"
             >
-              <button class="custom-button" @click="fetchMsg(item.session_id)">
+              <el-button class="custom-button" text @click="fetchMsg(item.session_id)">
                 {{ item.title }}
-              </button>
+              </el-button>
             </div>
           </div>
 
@@ -67,9 +69,9 @@
               v-for="item in groupedSessions.thirtyDays"
               :key="item.session_id"
             >
-              <button class="custom-button" @click="fetchMsg(item.session_id)">
+              <el-button class="custom-button" text @click="fetchMsg(item.session_id)">
                 {{ item.title }}
-              </button>
+              </el-button>
             </div>
           </div>
 
@@ -77,9 +79,9 @@
           <div v-if="groupedSessions.older.length > 0" class="session-group">
             <div class="session-group-title">更早</div>
             <div v-for="item in groupedSessions.older" :key="item.session_id">
-              <button class="custom-button" @click="fetchMsg(item.session_id)">
+              <el-button class="custom-button" text @click="fetchMsg(item.session_id)">
                 {{ item.title }}
-              </button>
+              </el-button>
             </div>
           </div>
         </div>
@@ -96,14 +98,15 @@
           <template #operationArea>
             <div class="operations">
               <!-- 移动端展开按钮 -->
-              <button
+              <el-button
                 v-if="isMobile"
+                circle
                 class="sidebar-toggle-btn"
-                @click="toggleSidebar(true)"
                 title="展开会话列表"
+                @click="toggleSidebar(true)"
               >
-                ☰
-              </button>
+                <el-icon><Menu /></el-icon>
+              </el-button>
             </div>
           </template>
         </McHeader>
@@ -176,12 +179,12 @@
           class="shortcut"
           style="display: flex; align-items: center; gap: 8px"
         >
-          <Button
+          <el-button
             style="margin-left: auto"
-            icon="add"
-            shape="circle"
+            circle
+            size="large"
+            :icon="Plus"
             title="新建对话"
-            size="md"
             @click="newConversation"
           />
         </div>
@@ -196,18 +199,14 @@
                   >
                 </div>
                 <div class="input-foot-right">
-                  <Button
-                    style="padding: 0 12px"
-                    icon="op-clearup"
-                    shape="round"
+                  <el-button
+                    round
+                    size="small"
                     :disabled="!inputValue"
                     @click="inputValue = ''"
                   >
-                    <span
-                      :class="{ 'demo-button-content': inputValue.length > 0 }"
-                      >清空输入</span
-                    >
-                  </Button>
+                    清空输入
+                  </el-button>
                 </div>
               </div>
             </template>
@@ -219,14 +218,14 @@
 </template>
 <script lang="ts">
 import { defineComponent } from "vue";
-import notificationService from "@/components/Notification/notificationService.ts";
+import { ElMessage } from "element-plus";
 
 export default defineComponent({
   async beforeRouteEnter(to, from, next) {
     // 在 beforeRouteEnter 内部使用 useUserStore
     const userStore = useUserStore();
     if (!userStore.isValidAuth) {
-      notificationService.error("请先登录后再使用此功能");
+      ElMessage.error("请先登录后再使用此功能");
       console.warn("认证失败，令牌可能已过期");
       next("/"); // 使用 next 跳转，而不是 router.push
       return;
@@ -263,8 +262,7 @@ import type {
 } from "@/types/types.ts";
 import { useChatRecordsStore } from "@/stores/chat.ts";
 import { storeToRefs } from "pinia";
-import { Button } from "vue-devui/button";
-import "vue-devui/button/style.css";
+import { Close, Menu, Plus } from "@element-plus/icons-vue";
 import PlanCard from "@/components/PlanCard.vue";
 import ThinkCard from "@/components/ThinkCard.vue";
 
@@ -666,16 +664,22 @@ const getAIAnswer = async (content: string, uuidStr: string) => {
   content: "📁"; /* 更早 */
 }
 
-.session-group .custom-button {
+.session-group :deep(.custom-button) {
+  width: 100%;
   margin: 4px 0;
+  justify-content: flex-start;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   border-radius: 10px;
   background: #fafafa;
   border: 1px solid transparent;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --el-button-text-color: #333;
+  --el-button-hover-text-color: #fff;
+  --el-button-hover-bg-color: transparent;
+  --el-button-hover-border-color: transparent;
 }
 
-.session-group .custom-button:hover {
+.session-group :deep(.custom-button:hover) {
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: white;
   transform: translateX(4px);
@@ -683,8 +687,22 @@ const getAIAnswer = async (content: string, uuidStr: string) => {
   border-color: transparent;
 }
 
-.session-group .custom-button:active {
+.session-group :deep(.custom-button:active) {
   transform: translateX(2px) scale(0.98);
+}
+
+.sidebar-close-btn {
+  width: 30px;
+  height: 30px;
+  --el-button-text-color: #333;
+  --el-button-bg-color: transparent;
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: #f1f1f1;
+  --el-button-hover-border-color: transparent;
+}
+
+.sidebar-close-btn :deep(.el-icon) {
+  font-size: 20px;
 }
 
 /* 滚动条美化 */
@@ -770,13 +788,14 @@ const getAIAnswer = async (content: string, uuidStr: string) => {
   }
 
   .sidebar-toggle-btn {
-    background: none;
-    border: none;
-    font-size: 20px;
-    cursor: pointer;
-    padding: 8px;
+    width: 32px;
+    height: 32px;
     margin-right: 8px;
-    color: #333;
+    --el-button-text-color: #333;
+    --el-button-bg-color: transparent;
+    --el-button-border-color: transparent;
+    --el-button-hover-bg-color: #f1f1f1;
+    --el-button-hover-border-color: transparent;
   }
 
   .sidebar-header {

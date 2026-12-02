@@ -33,7 +33,26 @@
   --color-heading: var(--vt-c-text-light-1);
   --color-text: var(--vt-c-text-light-1);
 
+  --color-code-bg: #f5f5f5;
+  --color-code-hover: #f0f0f0;
+
   --section-gap: 160px;
+}
+
+/* 暗色主题：main.ts 按阅读列表主题切换 html.dark，取值与 Element Plus 暗色令牌一致 */
+html.dark {
+  --color-background: #141414;
+  --color-background-soft: #1d1e1f;
+  --color-background-mute: #262727;
+
+  --color-border: #414243;
+  --color-border-hover: #4c4d4f;
+
+  --color-heading: #e5eaf3;
+  --color-text: #cfd3dc;
+
+  --color-code-bg: #1d1e1f;
+  --color-code-hover: #262727;
 }
 
 
@@ -58,6 +77,9 @@ body {
     Inter,
     -apple-system,
     BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft YaHei",
+    "微软雅黑",
     "Segoe UI",
     Roboto,
     Oxygen,

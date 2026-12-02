@@ -78,6 +78,20 @@ export const fetchRead24hRss = async (): Promise<Rss[]> => {
     return [];
   }
 };
+
+// 完整 24h digest = 未读池（分类 24h，time_stay=0）∪ 已读池（read24h，time_stay>0）
+// 两个池子按 time_stay 互补，id 不会重复；分类接口已剔除 low_quality
+export const fetchDigest24h = async (): Promise<{ cats: string[]; unread: Rss[]; read: Rss[] }> => {
+  try {
+    const [cats, read] = await Promise.all([fetchCategories(), fetchRead24hRss()]);
+    const results = await Promise.all(cats.map((c) => fetchCategoryRss(c)));
+    const unread = results.filter((r): r is Rss[] => Array.isArray(r)).flat();
+    return { cats, unread, read };
+  } catch (e) {
+    console.error("获取 24h digest 失败:", e);
+    return { cats: [], unread: [], read: [] };
+  }
+};
 export const fetchRssStatus = async (): Promise<status | undefined> => {
   try {
     const res = await getWithAuth(`${API_FEED_BASE_URL}/status`);
