@@ -36,7 +36,8 @@ func NewMCPServer(token string, MCPProxy map[string]*types.Mcp) *MCPServer {
 func (s *MCPServer) RunWithGin(router *gin.Engine) {
 	// 创建 slog.Logger 适配 zap
 	slogLogger := slog.New(&log.ZapSlogAdapter{Logger: log.GetLogger()})
-	stream := server.NewStreamableHTTPServer(s.MCPServer,
+	stream := server.NewStreamableHTTPServer(
+		s.MCPServer,
 		server.WithStreamableHTTPLogger(slogLogger),
 		// frp 隧道在本机回环地址终结, mcp-go 的 DNS rebinding 防护会对
 		// Host 头非 localhost 的回环连接返回 403; 本服务经反向代理暴露且

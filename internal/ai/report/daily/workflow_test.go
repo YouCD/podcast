@@ -27,7 +27,7 @@ func TestNew(t *testing.T) {
 	ctx := context.Background()
 	location := time.Now().Location()
 
-	ds := []int{4, 8, 9, }
+	ds := []int{4, 8, 9}
 
 	for _, d := range ds {
 
@@ -47,5 +47,4 @@ func TestNew(t *testing.T) {
 		}
 		log.WithCtx(ctx).Infof("每日报告任务执行完成，持续时间：%s", time.Since(now))
 	}
-
 }

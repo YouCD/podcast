@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"podcast/pkg/types"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"podcast/pkg/types"
 
 	"podcast/config"
 	"podcast/internal/ai/rag"
@@ -65,7 +66,7 @@ func TestCommunityPostDao_FindByMD5(t *testing.T) {
 			continue
 		}
 		log.WithCtx(context.Background()).Infof("%s", string(marshal))
-		content.Dgraph=string(marshal)
+		content.Dgraph = string(marshal)
 		err = dao.Save(context.Background(), content)
 		if err != nil {
 			log.WithCtx(context.Background()).Errorf("错误: %v", err)

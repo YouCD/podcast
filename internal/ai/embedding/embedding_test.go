@@ -27,8 +27,8 @@ func TestNewEmbedder_ProviderDetection(t *testing.T) {
 			cfg:  &types.Embedding{BaseURL: "http://192.168.1.188:11434", Model: "qwen3-embedding:0.6b", Dimension: 1024},
 		},
 		{
-			name: "ollama 缺少 baseURL 报错",
-			cfg:  &types.Embedding{Provider: "ollama", Model: "qwen3-embedding:0.6b"},
+			name:    "ollama 缺少 baseURL 报错",
+			cfg:     &types.Embedding{Provider: "ollama", Model: "qwen3-embedding:0.6b"},
 			wantErr: true,
 		},
 		{

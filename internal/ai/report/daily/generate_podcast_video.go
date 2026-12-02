@@ -51,7 +51,6 @@ func generatePodcastVideo(ctx context.Context, cfg *types.Podcast, state *graphS
 	return state, nil
 }
 
-
 func getEventID(ctx context.Context, jsonData []byte) (string, error) {
 	// 创建HTTP请求
 	url := msSpace + apiURL

@@ -196,7 +196,7 @@ func TestBuildHistorySection(t *testing.T) {
 	}
 	history := []*schema.Message{
 		schema.UserMessage("上上个问题"),
-		&schema.Message{Role: schema.Assistant, Content: strings.Repeat("答", 600)}, // 应被截断到 500 rune
+		{Role: schema.Assistant, Content: strings.Repeat("答", 600)}, // 应被截断到 500 rune
 	}
 	got := buildHistorySection(history)
 	if !strings.Contains(got, "[用户] 上上个问题") {

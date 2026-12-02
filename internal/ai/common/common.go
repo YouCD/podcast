@@ -3,9 +3,10 @@ package common
 import (
 	"context"
 	"fmt"
-	"podcast/config"
 	"strings"
 	"time"
+
+	"podcast/config"
 
 	"podcast/pkg"
 	"podcast/pkg/types"
@@ -165,11 +166,13 @@ func RunModelGenerateReAct(
 			break
 		}
 		// ReAct 反馈：把失败输出与失败原因追加到对话，让模型自我修正
-		messages = append(messages,
+		messages = append(
+			messages,
 			schema.AssistantMessage(truncateRune(output, 1000), nil),
 			schema.UserMessage(fmt.Sprintf(
 				"你上一次的输出未通过校验：%s\n上一次输出的开头片段：%s\n请根据错误修正，严格按照原始要求重新输出。",
-				verr.Error(), runePrefix(output, 500))),
+				verr.Error(), runePrefix(output, 500),
+			)),
 		)
 	}
 

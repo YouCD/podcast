@@ -103,7 +103,7 @@ var categoryAliases = map[string]string{
 	"低质量": "low_quality", "low": "low_quality", "低_quality": "low_quality",
 	"人工智能": "AI", "人工智能代理": "AI",
 	"tech": "科技", "it": "科技", "technology": "科技",
-	"social": "社会",
+	"social":     "社会",
 	"automotive": "汽车",
 	"efficiency": "效率方法", "高效方法": "效率方法",
 }

@@ -38,7 +38,7 @@ tools:
     summary: 工具B
     strategy: "策略B"
 `
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadAgentToolsConfig(path)
@@ -56,7 +56,7 @@ tools:
 func TestLoadAgentToolsConfig_InvalidYAML(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agent_tools.yaml")
-	if err := os.WriteFile(path, []byte("tools: [unclosed"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("tools: [unclosed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadAgentToolsConfig(path); err == nil {
