@@ -16,6 +16,23 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
+var (
+	errStartConnFailed     = errors.New("StartConnection 失败")
+	errWaitConnStarted     = errors.New("等待 ConnectionStarted 失败")
+	errStartSessionFailed  = errors.New("StartSession 失败")
+	errWaitSessionStarted  = errors.New("等待 SessionStarted 失败")
+	errFinishSessionFailed = errors.New("FinishSession 失败")
+	errReceiveMsgFailed    = errors.New("接收消息失败")
+	errServerMsg           = errors.New("收到服务端错误")
+	errUnmarshalPodcastEnd = errors.New("解析 PodcastEnd 失败")
+	errSessionFailed       = errors.New("会话失败")
+	errNoAudioURL          = errors.New("未获取到音频下载地址")
+	errDownloadFailed      = errors.New("下载失败")
+	errDownloadRequest     = errors.New("创建下载请求失败")
+	errDownloadFileCreate  = errors.New("创建下载文件失败")
+	errDownloadCopy        = errors.New("下载写入失败")
+)
+
 // PodcastRound 对话轮次结构
 type PodcastRound struct {
 	Speaker string `json:"speaker"`
@@ -37,14 +54,17 @@ func createPodcastFromDialogue(ctx context.Context, appid, accessToken string, d
 
 	// 2. 建立 WebSocket 连接
 	conn, r, err := websocket.DefaultDialer.DialContext(
-		context.Background(),
+		ctx,
 		"wss://openspeech.bytedance.com/api/v3/sami/podcasttts",
 		header,
 	)
-	if err != nil {
-		return "", fmt.Errorf("连接失败: %v, response: %v", err, r)
+	if r != nil {
+		defer func() { _ = r.Body.Close() }()
 	}
-	log.WithCtx(ctx).Info("Connection established, Logid: ", r.Header.Get("x-tt-logid"))
+	if err != nil {
+		return "", fmt.Errorf("websocket 连接失败: %w, response: %v", err, r)
+	}
+	log.WithCtx(ctx).Info("Connection established, Logid: ", r.Header.Get("X-Tt-Logid"))
 
 	// 确保连接关闭
 	defer func() {
@@ -54,30 +74,33 @@ func createPodcastFromDialogue(ctx context.Context, appid, accessToken string, d
 
 	// 3. 开始连接 (event=1)
 	if err := StartConnection(conn); err != nil {
-		return "", fmt.Errorf("StartConnection 失败: %v", err)
+		return "", fmt.Errorf("%w: %w", errStartConnFailed, err)
 	}
 
 	// 等待连接建立 (event=50)
 	if _, err = WaitForEvent(conn, MsgTypeFullServerResponse, EventType_ConnectionStarted); err != nil {
-		return "", fmt.Errorf("等待 ConnectionStarted 失败: %v", err)
+		return "", fmt.Errorf("%w: %w", errWaitConnStarted, err)
 	}
 
 	// 4. 准备请求参数
-	sessionID, payload := newPayload(dialogues)
+	sessionID, payload, err := newPayload(dialogues)
+	if err != nil {
+		return "", err
+	}
 
 	// 5. 开始会话 (event=100)
 	if err := StartSession(conn, payload, sessionID); err != nil {
-		return "", fmt.Errorf("StartSession 失败: %v", err)
+		return "", fmt.Errorf("%w: %w", errStartSessionFailed, err)
 	}
 
 	// 等待会话建立 (event=150)
 	if _, err = WaitForEvent(conn, MsgTypeFullServerResponse, EventType_SessionStarted); err != nil {
-		return "", fmt.Errorf("等待 SessionStarted 失败: %v", err)
+		return "", fmt.Errorf("%w: %w", errWaitSessionStarted, err)
 	}
 
 	// 6. 结束会话 (event=102) - 告诉服务端参数传完了
 	if err := FinishSession(conn, sessionID); err != nil {
-		return "", fmt.Errorf("FinishSession 失败: %v", err)
+		return "", fmt.Errorf("%w: %w", errFinishSessionFailed, err)
 	}
 
 	// 7. 循环等待最终结果
@@ -85,13 +108,13 @@ func createPodcastFromDialogue(ctx context.Context, appid, accessToken string, d
 	for {
 		msg, err := ReceiveMessage(conn)
 		if err != nil {
-			return "", fmt.Errorf("接收消息失败: %v", err)
+			return "", fmt.Errorf("%w: %w", errReceiveMsgFailed, err)
 		}
 
 		switch msg.MsgType {
 		case MsgTypeError:
 			// 收到错误直接返回
-			return "", fmt.Errorf("收到服务端错误: %s", string(msg.Payload))
+			return "", fmt.Errorf("%w: %s", errServerMsg, string(msg.Payload))
 
 		case MsgTypeFullServerResponse:
 			switch msg.EventType {
@@ -102,7 +125,7 @@ func createPodcastFromDialogue(ctx context.Context, appid, accessToken string, d
 					} `json:"meta_info"`
 				}
 				if err := json.Unmarshal(msg.Payload, &data); err != nil {
-					return "", fmt.Errorf("解析 PodcastEnd 失败: %v", err)
+					return "", fmt.Errorf("%w: %w", errUnmarshalPodcastEnd, err)
 				}
 				audioURL = data.MetaInfo.AudioURL
 				log.WithCtx(ctx).Info("获取到音频下载地址", audioURL)
@@ -113,7 +136,7 @@ func createPodcastFromDialogue(ctx context.Context, appid, accessToken string, d
 				}
 			case EventType_SessionFailed:
 				// 会话失败，返回错误
-				return "", fmt.Errorf("会话失败: %s", string(msg.Payload))
+				return "", fmt.Errorf("%w: %s", errSessionFailed, string(msg.Payload))
 			case EventType_SessionFinished:
 				// 会话结束，退出循环
 				goto END_LOOP
@@ -133,21 +156,21 @@ END_LOOP:
 	return audioURL, nil
 }
 
-func newPayload(dialogues []PodcastRound) (string, []byte) {
-	reqParams := map[string]interface{}{
+func newPayload(dialogues []PodcastRound) (string, []byte, error) {
+	reqParams := map[string]any{
 		"input_id":  uuid.New().String(),
 		"action":    3, // 核心参数：使用对话文本模式
 		"nlp_texts": dialogues,
-		"audio_config": map[string]interface{}{
+		"audio_config": map[string]any{
 			"format":      "mp3",
 			"sample_rate": 24000,
 			"speech_rate": 0,
 		},
-		"input_info": map[string]interface{}{
+		"input_info": map[string]any{
 			"return_audio_url": true, // 核心参数：要求返回下载链接
 			"only_nlp_text":    false,
 		},
-		"speaker_info": map[string]interface{}{
+		"speaker_info": map[string]any{
 			"random_order": false,
 		},
 		"use_head_music": true,
@@ -155,8 +178,11 @@ func newPayload(dialogues []PodcastRound) (string, []byte) {
 	}
 
 	sessionID := uuid.New().String()
-	payload, _ := json.Marshal(&reqParams)
-	return sessionID, payload
+	payload, err := json.Marshal(&reqParams)
+	if err != nil {
+		return "", nil, fmt.Errorf("序列化播客请求参数失败: %w", err)
+	}
+	return sessionID, payload, nil
 }
 
 func newHeader(appid string, accessToken string) http.Header {
@@ -173,24 +199,30 @@ func newHeader(appid string, accessToken string) http.Header {
 func downloadFile(ctx context.Context, url, filePath string) error {
 	log.WithCtx(ctx).Infof("开始下载: %s, 保存到: %s", url, filePath)
 
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errDownloadRequest, err)
 	}
-	defer resp.Body.Close()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errDownloadFailed, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("下载失败，状态码: %d", resp.StatusCode)
+		return fmt.Errorf("%w, 状态码: %d", errDownloadFailed, resp.StatusCode)
 	}
 
 	out, err := os.Create(filePath)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errDownloadFileCreate, err)
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 
-	_, err = io.Copy(out, resp.Body)
-	return err
+	if _, err = io.Copy(out, resp.Body); err != nil {
+		return fmt.Errorf("%w: %w", errDownloadCopy, err)
+	}
+	return nil
 }
 
 // parseScript 解析剧本文本
@@ -208,9 +240,7 @@ func parseScript(rawText string, speakerMap map[string]string) []PodcastRound {
 	// (.*)      : 捕获组2，匹配该行剩余内容 (台词)
 	re := regexp.MustCompile(`^\s*\[(\w+)\]\s*(.*)$`)
 
-	lines := strings.Split(rawText, "\n")
-
-	for _, line := range lines {
+	for line := range strings.SplitSeq(rawText, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -260,7 +290,7 @@ func PodCast(ctx context.Context, appid, accessToken, output, data string) error
 	}
 
 	if audioURL == "" {
-		return errors.New("未获取到音频下载地址")
+		return errNoAudioURL
 	}
 	log.WithCtx(ctx).Infof("成功获取下载地址: %s", audioURL)
 	// 2. 下载文件

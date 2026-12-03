@@ -3,6 +3,7 @@ package daily
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/cloudwego/eino-ext/libs/acl/openai"
 	"github.com/youcd/toolkit/log"
 )
+
+var errHTMLNotDoctype = errors.New("llm_result 未以 <!DOCTYPE html> 开头，请返回完整的 HTML 文档")
 
 // stripCodeFences 剥离 LLM 返回内容外的 markdown 代码围栏，
 // 如 ```html ... ``` 或 ```json ... ```、``` ... ```。
@@ -42,17 +45,17 @@ func generateHTML(ctx context.Context, state *graphState) (*graphState, error) {
 	log.WithCtx(ctx).Info("开始生成HTML")
 	format, err := newGenHtmlSummaryTemplate().Format(ctx, map[string]any{"content": state.Report.Content})
 	if err != nil {
-		return state, err
+		return state, fmt.Errorf("格式化 HTML 模板失败: %w", err)
 	}
 	llmResult, llmInfo, err := common.RunModelGenerateReAct(ctx, state.llmInfo, "generateHTML", format,
 		func(output string) (string, error) {
 			output = stripCodeFences(output)
 			var q types.LLMReport
 			if err := json.Unmarshal([]byte(output), &q); err != nil {
-				return "", fmt.Errorf("输出不是合法 JSON: %v，请直接返回合法 JSON（不要用 markdown 代码块包裹）", err)
+				return "", fmt.Errorf("输出不是合法 JSON: %w", err)
 			}
 			if !strings.HasPrefix(q.LLMResult, "<!DOCTYPE html>") {
-				return "", fmt.Errorf("llm_result 未以 <!DOCTYPE html> 开头，请返回完整的 HTML 文档")
+				return "", errHTMLNotDoctype
 			}
 			return q.LLMResult, nil
 		},

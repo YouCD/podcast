@@ -19,8 +19,6 @@ import (
 )
 
 // ReportResponse 定义不包含LLMResult的Report响应结构
-//
-//nolint:all
 type ReportResponse struct {
 	ID            int    `json:"id"`
 	Question      string `json:"question"`

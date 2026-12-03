@@ -7,7 +7,7 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-func TestKeyInfoDao_FindByKeynameAndGenre(t *testing.T) {
+func TestKeyInfoDao_FindByKeynameAndGenre(_ *testing.T) {
 	dao := &keyInfoDao{}
 
 	// 测试用例1: 查找存在的记录

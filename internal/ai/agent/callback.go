@@ -21,8 +21,6 @@ import (
 type AgentCallback struct {
 	startTime   time.Time
 	stepCount   int
-	messages    map[int]*schema.Message // 完整对话历史：User + Assistant + Tool
-	pendingTool *schema.Message
 	OnReasoning func(msg *schema.Message)
 }
 
@@ -133,12 +131,16 @@ func (c *PlanExecuteCallback) OnPlanningComplete(ctx context.Context, plan *Plan
 	c.currentPlan = plan
 	c.mu.Unlock()
 
-	planJSON, _ := json.Marshal(plan)
-	c.emit(ctx, "planning_complete", map[string]any{
-		"plan":       string(planJSON),
-		"step_count": len(plan.Steps),
-		"duration":   time.Since(c.startTime).String(),
-	})
+	planJSON, err := json.Marshal(plan)
+	if err == nil {
+		c.emit(ctx, "planning_complete", map[string]any{
+			"plan":       string(planJSON),
+			"step_count": len(plan.Steps),
+			"duration":   time.Since(c.startTime).String(),
+		})
+	} else {
+		log.WithCtx(ctx).Errorf("序列化计划失败: %v", err)
+	}
 }
 
 // OnStepStart 步骤开始
@@ -189,7 +191,11 @@ func (c *PlanExecuteCallback) OnReplanComplete(ctx context.Context, newPlan *Pla
 	c.currentPlan = newPlan
 	c.mu.Unlock()
 
-	planJSON, _ := json.Marshal(newPlan)
+	planJSON, err := json.Marshal(newPlan)
+	if err != nil {
+		log.WithCtx(ctx).Errorf("序列化重规划计划失败: %v", err)
+		return
+	}
 	c.emit(ctx, "replan_complete", map[string]any{
 		"new_plan": string(planJSON),
 	})
@@ -211,14 +217,6 @@ func (c *PlanExecuteCallback) OnFinalAnswerStream(ctx context.Context, chunk str
 	})
 }
 
-// emit 发送事件
-func (c *PlanExecuteCallback) emit(ctx context.Context, stage string, data map[string]any) {
-	if c.messageHandler != nil {
-		c.messageHandler(ctx, stage, data)
-	}
-	log.WithCtx(ctx).Debugw("PlanExecuteCallback", "stage", stage, "data", data)
-}
-
 // GetCurrentPlan 获取当前计划
 func (c *PlanExecuteCallback) GetCurrentPlan() *Plan {
 	c.mu.Lock()
@@ -231,6 +229,14 @@ func (c *PlanExecuteCallback) GetExecutedSteps() []PlanStep {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.executedSteps
+}
+
+// emit 发送事件
+func (c *PlanExecuteCallback) emit(ctx context.Context, stage string, data map[string]any) {
+	if c.messageHandler != nil {
+		c.messageHandler(ctx, stage, data)
+	}
+	log.WithCtx(ctx).Debugw("PlanExecuteCallback", "stage", stage, "data", data)
 }
 
 // ==================== 消息处理（保留原有功能） ====================

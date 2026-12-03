@@ -36,7 +36,7 @@ QA:
 
 func getRssContent(ctx context.Context, state *graphState) (*graphState, error) {
 	if state.userQuery == nil {
-		return nil, fmt.Errorf("userQuery is nil")
+		return nil, errUserQueryNil
 	}
 	startTime, err := time.Parse("2006-01-02", state.userQuery.StartTime)
 	if err != nil {

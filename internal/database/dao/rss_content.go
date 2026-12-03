@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-//nolint:interfacebloat
+//nolint:interfacebloat // DAO 接口需覆盖全部持久化操作，按职责拆分意义不大
 type RssContentDao interface {
 	// Create 创建新的Rss
 	// 参数: post Rss结构体指针
@@ -33,7 +33,7 @@ type RssContentDao interface {
 	FindByIDWithLLMHTML(ctx context.Context, id string) (*models.RssContent, error)
 
 	// UpdateByFields 更新Rss
-	//nolint:modernize
+	//nolint:modernize // map[string]interface{} 是 GORM Updates 的入参类型
 	UpdateByFields(ctx context.Context, field FieldKv, data map[string]interface{}) error
 
 	// Delete 删除Rss
@@ -139,10 +139,10 @@ func (dao *rssContentDao) FindByIDWithNextLLMHTML(ctx context.Context, id, categ
 	return rss, nil
 }
 
-const twentyFourHours = 24 * time.Hour
+const day = 24 * time.Hour
 
 func getTime24HAgo() time.Time {
-	return time.Now().Add(-twentyFourHours)
+	return time.Now().Add(-day)
 }
 
 func (dao *rssContentDao) FindRead24H(ctx context.Context) ([]*models.RssContent, error) {
@@ -177,13 +177,17 @@ func (dao *rssContentDao) BatchCreate(ctx context.Context, posts ...*models.RssC
 		return nil
 	}
 
-	return dao.db.Model(&models.RssContent{}).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := dao.db.Model(&models.RssContent{}).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 使用 ON CONFLICT DO NOTHING 忽略主键冲突（PostgreSQL 语法）
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(posts, 1000).Error; err != nil {
-			return err
+			return fmt.Errorf("批量创建失败: %w", err)
 		}
 		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("批量创建事务失败: %w", err)
+	}
+	return nil
 }
 
 // FindAll 获取所有Rss
@@ -221,14 +225,12 @@ func (dao *rssContentDao) Save(ctx context.Context, post *models.RssContent) err
 
 type FieldKv struct {
 	Field string
-	Value interface{} //nolint:modernize
+	Value any
 }
 
 // UpdateByFields 更新Rss
-//
-//nolint:all
-func (dao *rssContentDao) UpdateByFields(ctx context.Context, field FieldKv, data map[string]interface{}) error {
-	return dao.db.Model(&models.RssContent{}).WithContext(ctx).Where(fmt.Sprintf("%s = ?", field.Field), field.Value).Updates(data).Error
+func (dao *rssContentDao) UpdateByFields(ctx context.Context, field FieldKv, data map[string]any) error {
+	return dao.db.Model(&models.RssContent{}).WithContext(ctx).Where(field.Field+" = ?", field.Value).Updates(data).Error
 }
 
 // Delete 删除Rss
@@ -260,8 +262,6 @@ func (dao *rssContentDao) FindByCategory24H(ctx context.Context, category string
 // 参数: md5字符串
 // 返回: Rss指针和错误信息
 // 如果找不到匹配的记录，将返回gorm.ErrRecordNotFound错误
-//
-//nolint:all
 func (dao *rssContentDao) FindByMD5(ctx context.Context, md5s ...string) (post []*models.RssContent, err error) {
 	err = dao.db.Model(&models.RssContent{}).WithContext(ctx).Where("md5 in ?", md5s).Scan(&post).Error
 	return post, err

@@ -31,7 +31,7 @@ type LLMResult struct {
 	QA             []*QA  `json:"qa"`
 }
 
-//nolint:tagliatelle
+//nolint:tagliatelle // 字段命名与 JSON 键保持一致
 type UserQuery struct {
 	StartTime  string   `json:"start_time"`
 	EndTime    string   `json:"end_time"`

@@ -64,7 +64,6 @@ func main() {
 			log.WithCtx(ctx).Error(err)
 			os.Exit(1)
 		}
-		defer d.Close()
 	}
 
 	ok, parseFail, insertFail := 0, 0, 0
@@ -97,6 +96,9 @@ func main() {
 		log.WithCtx(ctx).Infof("刷入完成: 成功 %d, 解析失败 %d, 写入失败 %d", ok, parseFail, insertFail)
 	}
 	if parseFail > 0 || insertFail > 0 {
+		if d != nil {
+			d.Close()
+		}
 		os.Exit(1)
 	}
 }

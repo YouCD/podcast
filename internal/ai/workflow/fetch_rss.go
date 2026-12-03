@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // G501: 仅用于 RSS 内容去重哈希，非安全用途
 	"fmt"
 	"regexp"
 	"strings"
@@ -69,7 +69,7 @@ func crawlAndParseRSS(ctx context.Context, rss *types.RSSSource) ([]*types.RSSIt
 		}
 
 		// 计算标题的MD5值用于去重
-		//nolint:gosec
+		//nolint:gosec // MD5 仅作内容去重指纹，非安全用途
 		md5Hash := fmt.Sprintf("%x", md5.Sum([]byte(item.Title)))
 
 		rssItem := types.RSSItem{

@@ -5,6 +5,6 @@ import (
 	"testing"
 )
 
-func Test_getKind(t *testing.T) {
+func Test_getKind(_ *testing.T) {
 	fmt.Println(getKind([]string{"1", "2"}))
 }

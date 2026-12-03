@@ -37,7 +37,7 @@ type Edge struct {
 
 // MarshalJSON 为 Node 实现了自定义的序列化逻辑
 // 谓词以平铺键的形式输出（与 LLM 输出格式一致），避免再次反序列化时格式不匹配
-func (n Node) MarshalJSON() ([]byte, error) {
+func (n *Node) MarshalJSON() ([]byte, error) {
 	obj := make(map[string]any, 4+len(n.Predicates))
 	if n.Uid != "" {
 		obj["uid"] = n.Uid
@@ -57,7 +57,11 @@ func (n Node) MarshalJSON() ([]byte, error) {
 		}
 		obj[predicate] = edges
 	}
-	return json.Marshal(obj)
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return nil, fmt.Errorf("序列化节点失败: %w", err)
+	}
+	return data, nil
 }
 
 // UnmarshalJSON 为 Node 实现了自定义的 JSON 解析逻辑
@@ -66,78 +70,32 @@ func (n *Node) UnmarshalJSON(data []byte) error {
 	// 1. 将所有 JSON 字段解析到一个 map 中
 	var allFields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &allFields); err != nil {
-		return err
+		return fmt.Errorf("解析节点 JSON 失败: %w", err)
 	}
 
-	// 2. 创建一个辅助结构体，只包含我们已知的静态字段
-	aux := &struct {
-		Uid        string                     `json:"uid"`
-		Name       string                     `json:"name"`
-		DgraphType string                     `json:"dgraph.type"`
-		Aliases    []string                   `json:"aliases,omitempty"`
-		Rest       map[string]json.RawMessage `json:"-"`
-	}{
-		Rest: make(map[string]json.RawMessage),
-	}
-
-	// 3. 确保 Predicates map 已初始化（解析前先清空，避免复用结构体时重复添加）
+	// 2. 确保 Predicates map 已初始化（解析前先清空，避免复用结构体时重复添加）
+	clear(n.Predicates)
 	if n.Predicates == nil {
 		n.Predicates = make(map[string][]Edge)
-	} else {
-		for k := range n.Predicates {
-			delete(n.Predicates, k)
-		}
 	}
 
-	// 4. 将已知的字段解析到辅助结构体中
+	// 3. 逐字段解析：已知字段写入 Node，未知字段作为动态谓词
+	rest := make(map[string]json.RawMessage, len(allFields))
 	for key, value := range allFields {
-		switch key {
-		case "uid":
-			if err := json.Unmarshal(value, &aux.Uid); err != nil {
-				return err
-			}
-		case "name":
-			if err := json.Unmarshal(value, &aux.Name); err != nil {
-				return err
-			}
-		case "dgraph.type":
-			if err := json.Unmarshal(value, &aux.DgraphType); err != nil {
-				return err
-			}
-		case "aliases":
-			if err := json.Unmarshal(value, &aux.Aliases); err != nil {
-				return err
-			}
-		case "predicates":
-			// 兼容历史数据：早期版本把谓词序列化成了
-			// "predicates":{"研发":[...]} 这种对象形式
-			var pred map[string][]Edge
-			if err := json.Unmarshal(value, &pred); err != nil {
-				return fmt.Errorf("failed to unmarshal predicates object: %w", err)
-			}
-			for predicateName, edges := range pred {
-				if len(edges) == 0 {
-					continue
-				}
-				n.Predicates[predicateName] = edges
-			}
-		default:
-			// 将所有未知字段存入 Rest map
-			aux.Rest[key] = value
+		handled, err := n.parseField(key, value)
+		if err != nil {
+			return err
+		}
+		if !handled {
+			rest[key] = value
 		}
 	}
 
-	// 5. 将辅助结构体的值赋给当前 Node
-	n.Uid = aux.Uid
-	n.Name = aux.Name
-	n.DgraphType = aux.DgraphType
-	n.Aliases = aux.Aliases
-
-	// 6. 解析剩余的动态字段（谓词）
-	for predicateName, rawEdges := range aux.Rest {
+	// 4. 解析剩余的动态字段（谓词）
+	for predicateName, rawEdges := range rest {
 		var edges []Edge
 		if err := json.Unmarshal(rawEdges, &edges); err != nil {
-			return fmt.Errorf("failed to unmarshal edges for predicate %s: %w", predicateName, err)
+			return fmt.Errorf("解析谓词 %s 的边失败: %w", predicateName, err)
 		}
 		if len(edges) == 0 {
 			continue // 跳过空谓词数组
@@ -148,13 +106,51 @@ func (n *Node) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// parseField 解析单个已知字段，返回是否为已知字段（false 表示动态谓词字段）
+func (n *Node) parseField(key string, value json.RawMessage) (bool, error) {
+	switch key {
+	case "uid":
+		if err := json.Unmarshal(value, &n.Uid); err != nil {
+			return false, fmt.Errorf("解析 uid 失败: %w", err)
+		}
+	case "name":
+		if err := json.Unmarshal(value, &n.Name); err != nil {
+			return false, fmt.Errorf("解析 name 失败: %w", err)
+		}
+	case "dgraph.type":
+		if err := json.Unmarshal(value, &n.DgraphType); err != nil {
+			return false, fmt.Errorf("解析 dgraph.type 失败: %w", err)
+		}
+	case "aliases":
+		if err := json.Unmarshal(value, &n.Aliases); err != nil {
+			return false, fmt.Errorf("解析 aliases 失败: %w", err)
+		}
+	case "predicates":
+		// 兼容历史数据：早期版本把谓词序列化成了
+		// "predicates":{"研发":[...]} 这种对象形式
+		var pred map[string][]Edge
+		if err := json.Unmarshal(value, &pred); err != nil {
+			return false, fmt.Errorf("解析 predicates 对象失败: %w", err)
+		}
+		for predicateName, edges := range pred {
+			if len(edges) == 0 {
+				continue
+			}
+			n.Predicates[predicateName] = edges
+		}
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
 // UnmarshalJSON 为 Edge 实现了自定义的 JSON 解析逻辑
 // 支持多种字段命名格式
 func (e *Edge) UnmarshalJSON(data []byte) error {
 	// 将 JSON 对象解析到一个临时的 map 中
-	var temp map[string]interface{}
+	var temp map[string]any
 	if err := json.Unmarshal(data, &temp); err != nil {
-		return err
+		return fmt.Errorf("解析边 JSON 失败: %w", err)
 	}
 
 	// 遍历所有键值对，灵活匹配字段
@@ -220,7 +216,7 @@ func (n *DgraphNode) UnmarshalJSON(data []byte) error {
 	// 1. 将所有 JSON 字段解析到一个 map 中
 	var allFields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &allFields); err != nil {
-		return err
+		return fmt.Errorf("解析节点 JSON 失败: %w", err)
 	}
 
 	// 2. 创建一个辅助结构体，只包含我们已知的静态字段
@@ -239,11 +235,11 @@ func (n *DgraphNode) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "uid":
 			if err := json.Unmarshal(value, &aux.Uid); err != nil {
-				return err
+				return fmt.Errorf("解析 uid 失败: %w", err)
 			}
 		case "name":
 			if err := json.Unmarshal(value, &aux.Name); err != nil {
-				return err
+				return fmt.Errorf("解析 name 失败: %w", err)
 			}
 		case "dgraph.type":
 			// dgraph 返回通常为数组，但也可能缺失、为 null 或单个字符串
@@ -251,11 +247,11 @@ func (n *DgraphNode) UnmarshalJSON(data []byte) error {
 			if err := json.Unmarshal(value, &single); err == nil {
 				aux.DgraphType = []string{single}
 			} else if err := json.Unmarshal(value, &aux.DgraphType); err != nil {
-				return err
+				return fmt.Errorf("解析 dgraph.type 失败: %w", err)
 			}
 		case "aliases":
 			if err := json.Unmarshal(value, &aux.Aliases); err != nil {
-				return err
+				return fmt.Errorf("解析 aliases 失败: %w", err)
 			}
 		default:
 			// 将所有未知字段存入 Rest map

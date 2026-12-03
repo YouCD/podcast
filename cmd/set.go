@@ -26,7 +26,7 @@ var setCmd = &cobra.Command{
 	Use:   "set",
 	Short: "设置账户名称",
 	Long:  `设置系统管理员账户的用户名`,
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 		if cmd.Name() == "version" {
 			return
 		}
@@ -43,7 +43,7 @@ var setCmd = &cobra.Command{
 		loadedCfg = cfg
 		loadedDB = db
 	},
-	Run: func(cmd *cobra.Command, args []string) {
+	Run: func(cmd *cobra.Command, _ []string) {
 		if user == "" {
 			log.WithCtx(cmd.Context()).Error("请指定新的账户名称")
 			os.Exit(1)

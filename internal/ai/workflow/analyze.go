@@ -14,7 +14,6 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-//nolint:gocognit
 func analyzeRss(ctx context.Context, state *graphState) (*graphState, error) {
 	if len(state.Categorization) == 0 {
 		return state, nil
@@ -76,7 +75,11 @@ func analyzeRss(ctx context.Context, state *graphState) (*graphState, error) {
 				log.WithCtx(ctx).Errorw("analyze_rss", "provider", llmInfo, "title", item.Title, "md5", item.MD5, "error", err)
 				return
 			}
-			marshal, _ := json.Marshal(result)
+			marshal, mErr := json.Marshal(result)
+			if mErr != nil {
+				log.WithCtx(ctx).Errorw("analyze_rss marshal", "provider", llmInfo, "md5", item.MD5, "error", mErr)
+				return
+			}
 			item.LLMResult = string(marshal)
 			log.WithCtx(ctx).Debugw("analyzeRss", "provider", llmInfo, "md5", item.MD5, "content", item.LLMResult)
 		}(item)

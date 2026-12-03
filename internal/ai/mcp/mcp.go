@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -22,7 +23,7 @@ type MCPServer struct {
 	MCPProxy map[string]*types.Mcp
 }
 
-func NewMCPServer(token string, MCPProxy map[string]*types.Mcp) *MCPServer {
+func NewMCPServer(token string, mcpProxy map[string]*types.Mcp) *MCPServer {
 	s := server.NewMCPServer(
 		"YCD-MCP",
 		"1.0.0",
@@ -30,7 +31,7 @@ func NewMCPServer(token string, MCPProxy map[string]*types.Mcp) *MCPServer {
 		server.WithInstructions("新闻咨询助手，请输入指令进行操作。"),
 	)
 
-	return &MCPServer{s, token, MCPProxy}
+	return &MCPServer{s, token, mcpProxy}
 }
 
 func (s *MCPServer) RunWithGin(router *gin.Engine) {
@@ -100,7 +101,7 @@ func handler(client *client.Client, name string) server.ToolHandlerFunc {
 		tool, err := client.CallTool(ctx, req)
 		if err != nil {
 			log.WithCtx(ctx).Errorf("调用工具失败: %v", err)
-			return nil, err
+			return nil, fmt.Errorf("调用 MCP 工具 %s 失败: %w", request.Params.Name, err)
 		}
 		return tool, nil
 	}

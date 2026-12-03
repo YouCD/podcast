@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -33,6 +34,13 @@ const (
 	minRelevance = 0.4
 )
 
+var (
+	errEmptyQuery    = errors.New("query 不能为空")
+	errInvalidDate   = errors.New("期望 YYYY-MM-DD")
+	errEmptyEntities = errors.New("请输入实体名称")
+	errToolMgrClose  = errors.New("关闭工具管理器时发生错误")
+)
+
 // PgVectorSearchTool 向量检索工具
 // 基于 pgvector 对 rss_vectors 表（RSS 文章正文向量）做语义检索，
 // 并 join rss_content 补充链接/分类，供答案溯源引用
@@ -46,7 +54,7 @@ type PgVectorSearchTool struct {
 func NewPgVectorSearchTool(ctx context.Context, ragConfig *types.RagConfig) (*PgVectorSearchTool, error) {
 	embedder, err := embedding.NewEmbedder(ctx, ragConfig.Embedding)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("初始化 embedder 失败: %w", err)
 	}
 
 	pgVector := pgvector.NewPgVector(ctx, ragConfig.PgVector)
@@ -65,7 +73,7 @@ func (t *PgVectorSearchTool) Close(ctx context.Context) {
 	}
 }
 
-func (t *PgVectorSearchTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+func (t *PgVectorSearchTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 	p := schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 		"query": {
 			Desc:     "检索查询语句，将自动转换为向量",
@@ -103,20 +111,73 @@ func (t *PgVectorSearchTool) Info(ctx context.Context) (*schema.ToolInfo, error)
 	}, nil
 }
 
-func (t *PgVectorSearchTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
-	var args struct {
-		Query      string      `json:"query"`
-		TopK       int         `json:"top_k"`
-		StartDate  string      `json:"start_date"`
-		EndDate    string      `json:"end_date"`
-		Categories interface{} `json:"categories"` // 兼容字符串（逗号分隔）和字符串数组
-		Reason     string      `json:"reason"`
-	}
-	if err := json.Unmarshal([]byte(argumentsInJSON), &args); err != nil {
+func (t *PgVectorSearchTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ...tool.Option) (string, error) {
+	args, err := parseVectorSearchArgs(argumentsInJSON)
+	if err != nil {
 		return "", err
 	}
+
+	log.WithCtx(ctx).Infow("ToolCall", "name", "pgvector_search", "args", args, "原因", args.Reason)
+
+	// 预解析过滤参数（在调用 embedding API 之前 fail fast）
+	startDT, endDT, err := parseVectorDateRange(args.StartDate, args.EndDate)
+	if err != nil {
+		return "", err
+	}
+	categoryFilters := parseCategoryFilters(args.Categories)
+
+	// 生成查询向量
+	queryVector, err := t.embedder.CreateEmbeddings(ctx, args.Query)
+	if err != nil {
+		return "", fmt.Errorf("生成查询向量失败: %w", err)
+	}
+
+	// 组装查询（相关度阈值 + 可选日期/分类过滤）
+	query, params := buildVectorQuery(t.collection, queryVector, startDT, endDT, categoryFilters, args.TopK)
+
+	var results []pgVectorRow
+	if err := t.pgVector.GetDB().Raw(query, params...).Scan(&results).Error; err != nil {
+		log.WithCtx(ctx).Errorf("pgvector_search failed: %v\n", err)
+		return "", fmt.Errorf("向量检索失败: %w", err)
+	}
+
+	if len(results) == 0 {
+		return "知识库中未检索到相关文档。建议更换关键词/同义词重试，或改用其他工具。", nil
+	}
+
+	return formatVectorResults(results), nil
+}
+
+// pgVectorSearchArgs 向量检索工具参数（兼容字符串（逗号分隔）和字符串数组）
+type pgVectorSearchArgs struct {
+	Query      string `json:"query"`
+	TopK       int    `json:"top_k"`
+	StartDate  string `json:"start_date"`
+	EndDate    string `json:"end_date"`
+	Categories any    `json:"categories"`
+	Reason     string `json:"reason"`
+}
+
+// pgVectorRow 向量检索结果行
+type pgVectorRow struct {
+	MD5        string    `gorm:"column:md5"`
+	Title      string    `gorm:"column:title"`
+	Date       time.Time `gorm:"column:date"`
+	Content    string    `gorm:"column:content"`
+	Score      float64   `gorm:"column:score"`
+	Link       string    `gorm:"column:link"`
+	Categories string    `gorm:"column:categories"`
+	Source     string    `gorm:"column:source"`
+}
+
+// parseVectorSearchArgs 解析并规范化向量检索参数
+func parseVectorSearchArgs(argumentsInJSON string) (*pgVectorSearchArgs, error) {
+	var args pgVectorSearchArgs
+	if err := json.Unmarshal([]byte(argumentsInJSON), &args); err != nil {
+		return nil, fmt.Errorf("解析向量检索参数失败: %w", err)
+	}
 	if strings.TrimSpace(args.Query) == "" {
-		return "", fmt.Errorf("query 不能为空")
+		return nil, errEmptyQuery
 	}
 	if args.TopK <= 0 {
 		args.TopK = defaultTopK
@@ -124,56 +185,57 @@ func (t *PgVectorSearchTool) InvokableRun(ctx context.Context, argumentsInJSON s
 	if args.TopK > maxTopK {
 		args.TopK = maxTopK
 	}
+	return &args, nil
+}
 
-	log.WithCtx(ctx).Infow("ToolCall", "name", "pgvector_search", "args", args, "原因", args.Reason)
-
-	// 2. 预解析过滤参数（在调用 embedding API 之前 fail fast）
+// parseVectorDateRange 解析可选的日期范围过滤参数
+func parseVectorDateRange(startDate, endDate string) (*time.Time, *time.Time, error) {
 	var startDT, endDT *time.Time
-	if s := strings.TrimSpace(args.StartDate); s != "" {
+	if s := strings.TrimSpace(startDate); s != "" {
 		dt, err := parseDate(s)
 		if err != nil {
-			return "", fmt.Errorf("start_date 格式错误: %w", err)
+			return nil, nil, fmt.Errorf("start_date 格式错误: %w", err)
 		}
 		startDT = &dt
 	}
-	if s := strings.TrimSpace(args.EndDate); s != "" {
+	if s := strings.TrimSpace(endDate); s != "" {
 		dt, err := parseDate(s)
 		if err != nil {
-			return "", fmt.Errorf("end_date 格式错误: %w", err)
+			return nil, nil, fmt.Errorf("end_date 格式错误: %w", err)
 		}
 		endDT = &dt
 	}
-	var categoryFilters []string
-	switch v := args.Categories.(type) {
+	return startDT, endDT, nil
+}
+
+// parseCategoryFilters 将 categories 参数（逗号分隔字符串或字符串数组）解析为分类列表
+func parseCategoryFilters(v any) []string {
+	var filters []string
+	switch value := v.(type) {
 	case string:
-		for _, c := range strings.Split(v, ",") {
+		for c := range strings.SplitSeq(value, ",") {
 			if c = strings.TrimSpace(c); c != "" {
-				categoryFilters = append(categoryFilters, c)
+				filters = append(filters, c)
 			}
 		}
-	case []interface{}:
-		for _, item := range v {
+	case []any:
+		for _, item := range value {
 			if c, ok := item.(string); ok {
 				if c = strings.TrimSpace(c); c != "" {
-					categoryFilters = append(categoryFilters, c)
+					filters = append(filters, c)
 				}
 			}
 		}
 	}
+	return filters
+}
 
-	// 1. 生成查询向量
-	queryVector, err := t.embedder.CreateEmbeddings(ctx, args.Query)
-	if err != nil {
-		return "", fmt.Errorf("生成查询向量失败: %w", err)
+// buildVectorQuery 组装向量检索 SQL（相关度阈值 + 可选日期/分类过滤）
+func buildVectorQuery(collection string, queryVector []float32, startDT, endDT *time.Time, categoryFilters []string, topK int) (string, []any) {
+	params := []any{pgvector.VectorToString(queryVector), minRelevance}
+	where := []string{
+		"1 - (v.embedding <=> $1::halfvec) >= $2",
 	}
-
-	// 3. 组装查询（相关度阈值 + 可选日期/分类过滤）
-	params := []interface{}{pgvector.VectorToString(queryVector)}
-	where := []string{}
-
-	params = append(params, minRelevance)
-	where = append(where, fmt.Sprintf("1 - (v.embedding <=> $1::halfvec) >= $%d", len(params)))
-
 	if startDT != nil {
 		params = append(params, *startDT)
 		where = append(where, fmt.Sprintf("v.date >= $%d", len(params)))
@@ -186,7 +248,7 @@ func (t *PgVectorSearchTool) InvokableRun(ctx context.Context, argumentsInJSON s
 		params = append(params, c)
 		where = append(where, fmt.Sprintf("c.categories = $%d", len(params)))
 	}
-	params = append(params, args.TopK)
+	params = append(params, topK)
 
 	query := fmt.Sprintf(`
 		SELECT v.md5,
@@ -201,29 +263,12 @@ func (t *PgVectorSearchTool) InvokableRun(ctx context.Context, argumentsInJSON s
 		GROUP BY v.md5, c.link, c.categories, c.source
 		ORDER BY score DESC
 		LIMIT $%d
-	`, t.collection, strings.Join(where, " AND "), len(params))
+	`, collection, strings.Join(where, " AND "), len(params))
+	return query, params
+}
 
-	var results []struct {
-		MD5        string    `gorm:"column:md5"`
-		Title      string    `gorm:"column:title"`
-		Date       time.Time `gorm:"column:date"`
-		Content    string    `gorm:"column:content"`
-		Score      float64   `gorm:"column:score"`
-		Link       string    `gorm:"column:link"`
-		Categories string    `gorm:"column:categories"`
-		Source     string    `gorm:"column:source"`
-	}
-
-	if err := t.pgVector.GetDB().Raw(query, params...).Scan(&results).Error; err != nil {
-		log.WithCtx(ctx).Errorf("pgvector_search failed: %v\n", err)
-		return "", fmt.Errorf("向量检索失败: %w", err)
-	}
-
-	if len(results) == 0 {
-		return "知识库中未检索到相关文档。建议更换关键词/同义词重试，或改用其他工具。", nil
-	}
-
-	// 3. 格式化结果（带编号，便于最终答案引用）
+// formatVectorResults 格式化检索结果（带编号，便于最终答案引用）
+func formatVectorResults(results []pgVectorRow) string {
 	var buf strings.Builder
 	buf.WriteString(fmt.Sprintf("在知识库中检索到 %d 条相关文档（按相关度排序，阈值 %.2f）:\n\n", len(results), minRelevance))
 	for i, r := range results {
@@ -241,7 +286,7 @@ func (t *PgVectorSearchTool) InvokableRun(ctx context.Context, argumentsInJSON s
 		}
 		buf.WriteString(fmt.Sprintf("    正文（相关片段）: %s\n\n", content))
 	}
-	return buf.String(), nil
+	return buf.String()
 }
 
 // parseDate 解析 YYYY-MM-DD 日期（按应用本地时区，config.go 里 set time.Local）
@@ -252,7 +297,7 @@ func parseDate(s string) (time.Time, error) {
 			return t, nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("期望 YYYY-MM-DD，输入: %s", s)
+	return time.Time{}, fmt.Errorf("%w，输入: %s", errInvalidDate, s)
 }
 
 // DGraphQueryTool 关系查询工具
@@ -260,7 +305,7 @@ type DGraphQueryTool struct {
 	d *dgraph.Dgraph
 }
 
-func (t *DGraphQueryTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+func (t *DGraphQueryTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 	p := schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 		"entity": {
 			Desc:     "实体名称",
@@ -281,18 +326,18 @@ func (t *DGraphQueryTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 	}, nil
 }
 
-func (t *DGraphQueryTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
+func (t *DGraphQueryTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ...tool.Option) (string, error) {
 	var args struct {
 		Entities []string `json:"entities"`
 		Reason   string   `json:"reason"`
 	}
 	if err := json.Unmarshal([]byte(argumentsInJSON), &args); err != nil {
-		return "", err
+		return "", fmt.Errorf("解析图查询参数失败: %w", err)
 	}
 
 	log.WithCtx(ctx).Infow("ToolCall", "name", "dgraph_query", "args", args, "原因", args.Reason)
 	if len(args.Entities) == 0 {
-		return "", fmt.Errorf("请输入实体名称")
+		return "", errEmptyEntities
 	}
 	var nodes []string
 	for _, n := range args.Entities {
@@ -323,11 +368,10 @@ func (t *DGraphQueryTool) InvokableRun(ctx context.Context, argumentsInJSON stri
 `, strings.Join(nodes, ","))
 	result, err := t.d.Predicates(ctx, dql)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("查询实体关系失败: %w", err)
 	}
 
-	return fmt.Sprintf(`实例关系如下：
-%s`, result), nil
+	return "实例关系如下：\n" + result, nil
 }
 
 // MCPConfig MCP 客户端配置
@@ -350,10 +394,7 @@ func NewToolManager(ctx context.Context, cfg *MCPConfig, ragConfig *types.RagCon
 
 	// 初始化 MCP 客户端
 	// 将 0.0.0.0 替换为 127.0.0.1，因为 0.0.0.0 是绑定地址而非路由地址
-	hostPort := cfg.HostPort
-	if strings.Contains(hostPort, "0.0.0.0") {
-		hostPort = strings.Replace(hostPort, "0.0.0.0", "127.0.0.1", 1)
-	}
+	hostPort := strings.Replace(cfg.HostPort, "0.0.0.0", "127.0.0.1", 1)
 	tr, err := transport.NewStreamableHTTP("http://" + hostPort + "/mcp?token=" + cfg.Token)
 	if err != nil {
 		log.WithCtx(ctx).Errorf("Failed to init SSE transport : %v", err)
@@ -400,11 +441,8 @@ func NewToolManager(ctx context.Context, cfg *MCPConfig, ragConfig *types.RagCon
 	tm.pgVector = pgVectorTool
 
 	// 组装所有工具
-	tm.tools = append(
-		mcpTools,
-		&DGraphQueryTool{d: d},
-		pgVectorTool,
-	)
+	tm.tools = append(tm.tools, mcpTools...)
+	tm.tools = append(tm.tools, &DGraphQueryTool{d: d}, pgVectorTool)
 
 	return tm, nil
 }
@@ -431,7 +469,7 @@ func (tm *ToolManager) Close(ctx context.Context) error {
 	}
 
 	if len(errs) > 0 {
-		return fmt.Errorf("关闭工具管理器时发生 %d 个错误", len(errs))
+		return fmt.Errorf("%w: %d 个错误", errToolMgrClose, len(errs))
 	}
 	return nil
 }

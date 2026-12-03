@@ -18,7 +18,7 @@ import (
 var rssProcessingMutex sync.Mutex // 用于保证同一时间只有一个 RSS 处理任务运行
 
 // StartRSSCronJob 启动定时爬取 RSS 任务（llmInfo 为普通模型）
-func StartRSSCronJob(ctx context.Context, cfg *types.RagConfig, RSS []*types.RSSSource, llmInfo *types.LLMInfo, maxConcurrency int) {
+func StartRSSCronJob(ctx context.Context, cfg *types.RagConfig, rss []*types.RSSSource, llmInfo *types.LLMInfo, maxConcurrency int) {
 	// 获取应用配置中的 RSS 配置
 	c := cron.New()
 
@@ -36,19 +36,18 @@ func StartRSSCronJob(ctx context.Context, cfg *types.RagConfig, RSS []*types.RSS
 		}
 		defer rssProcessingMutex.Unlock()
 
-		//nolint:all
-		ctx = log.SetRequestId(ctx)
-		log.WithCtx(ctx).Info("开始执行RSS爬取任务...")
-		_, err := workFlow.Invoke(ctx, RSS)
+		reqCtx := log.SetRequestId(ctx)
+		log.WithCtx(reqCtx).Info("开始执行RSS爬取任务...")
+		_, err := workFlow.Invoke(reqCtx, rss)
 		if err != nil {
 			if errors.Is(err, workflow.ErrRSSSourceNotContent) || errors.Is(err, workflow.ErrNotLLMResult) {
-				log.WithCtx(ctx).Warnf("此次RSS源抓取内容为空，err: %s", err.Error())
+				log.WithCtx(reqCtx).Warnf("此次RSS源抓取内容为空，err: %s", err.Error())
 				return
 			}
-			log.WithCtx(ctx).Errorf("RSS爬取任务失败: %v", err)
+			log.WithCtx(reqCtx).Errorf("RSS爬取任务失败: %v", err)
 			return
 		}
-		log.WithCtx(ctx).Info("RSS爬取任务执行完成")
+		log.WithCtx(reqCtx).Info("RSS爬取任务执行完成")
 	})
 	c.Start()
 	// 立即执行一次
@@ -59,16 +58,15 @@ func StartRSSCronJob(ctx context.Context, cfg *types.RagConfig, RSS []*types.RSS
 		}
 		defer rssProcessingMutex.Unlock()
 
-		//nolint:all
-		ctx = log.SetRequestId(ctx)
-		log.WithCtx(ctx).Info("首次执行RSS爬取任务...")
-		output, err := workFlow.Invoke(ctx, RSS)
+		reqCtx := log.SetRequestId(ctx)
+		log.WithCtx(reqCtx).Info("首次执行RSS爬取任务...")
+		output, err := workFlow.Invoke(reqCtx, rss)
 		if err != nil {
 			if errors.Is(err, workflow.ErrRSSSourceNotContent) {
-				log.WithCtx(ctx).Warn("此次RSS源抓取内容为空")
+				log.WithCtx(reqCtx).Warn("此次RSS源抓取内容为空")
 				return
 			}
-			log.WithCtx(ctx).Errorf("RSS爬取任务失败: %v", err)
+			log.WithCtx(reqCtx).Errorf("RSS爬取任务失败: %v", err)
 		}
 		log.WithCtx(ctx).Infof("首次RSS爬取任务执行完成, 数量: %d", len(output))
 	}()
@@ -87,16 +85,15 @@ func StartReportJob(ctx context.Context, reports []*types.Report, podcast *types
 	for _, r := range reports {
 		// 每小时执行一次RSS爬取任务
 		_, _ = c.AddFunc(r.Schedule, func() {
-			//nolint:all
-			ctx = log.SetRequestId(ctx)
+			reqCtx := log.SetRequestId(ctx)
 			now := time.Now()
-			log.WithCtx(ctx).Infof("开始执行分析报告任务，topic:%s ", r.Topic)
-			_, err := report.Invoke(ctx, r.Topic)
+			log.WithCtx(reqCtx).Infof("开始执行分析报告任务，topic:%s ", r.Topic)
+			_, err := report.Invoke(reqCtx, r.Topic)
 			if err != nil {
-				log.WithCtx(ctx).Errorf("分析报告任务失败，已达最大重试次数: %v", err)
+				log.WithCtx(reqCtx).Errorf("分析报告任务失败，已达最大重试次数: %v", err)
 				return
 			}
-			log.WithCtx(ctx).Infof("结束执行分析报告任务，topic:%s ,持续时间：%s", r.Topic, time.Since(now))
+			log.WithCtx(reqCtx).Infof("结束执行分析报告任务，topic:%s ,持续时间：%s", r.Topic, time.Since(now))
 		})
 	}
 
@@ -109,20 +106,19 @@ func StartReportJob(ctx context.Context, reports []*types.Report, podcast *types
 	}
 	_, _ = c.AddFunc("0 0 * * *", func() {
 		now := time.Now()
-		//nolint:all
-		ctx = log.SetRequestId(ctx)
-		log.WithCtx(ctx).Info("开始执行每日报告任务...")
-		graphState, err := dailyReport.Invoke(ctx, 0)
+		reqCtx := log.SetRequestId(ctx)
+		log.WithCtx(reqCtx).Info("开始执行每日报告任务...")
+		graphState, err := dailyReport.Invoke(reqCtx, 0)
 		if err != nil {
-			log.WithCtx(ctx).Errorf("每日报告任务失败,持续时间：%s, err: %s", time.Since(now), err)
+			log.WithCtx(reqCtx).Errorf("每日报告任务失败,持续时间：%s, err: %s", time.Since(now), err)
 			return
 		}
-		log.WithCtx(ctx).Infof("每日报告任务执行完成，持续时间：%s", time.Since(now))
+		log.WithCtx(reqCtx).Infof("每日报告任务执行完成，持续时间：%s", time.Since(now))
 		if graphState.Report.PodcastMP3URL == "" {
 			for i := range 3 {
-				graphState, err = dailyReport.Invoke(ctx, graphState.Report.ID)
+				graphState, err = dailyReport.Invoke(reqCtx, graphState.Report.ID)
 				if err != nil || graphState.Report.PodcastMP3URL == "" {
-					log.WithCtx(ctx).Errorf("第%d次重试, err: %s", i+1, err)
+					log.WithCtx(reqCtx).Errorf("第%d次重试, err: %s", i+1, err)
 					continue
 				}
 				if graphState.Report.PodcastMP3URL != "" {

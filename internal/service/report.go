@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"path"
 
 	"podcast/internal/database/dao"
@@ -21,12 +22,20 @@ func NewReportService(reportDao dao.ReportDao, podcastDir string) *ReportService
 
 // GetAllByGenre 按 genre 获取报告列表（不含 LLMResult）
 func (s *ReportService) GetAllByGenre(ctx context.Context, genre int) ([]*models.Report, error) {
-	return s.reportDao.GetAllReportsByGenre(ctx, genre)
+	reports, err := s.reportDao.GetAllReportsByGenre(ctx, genre)
+	if err != nil {
+		return nil, fmt.Errorf("查询报告列表失败: %w", err)
+	}
+	return reports, nil
 }
 
 // GetByID 根据 ID 获取报告
 func (s *ReportService) GetByID(ctx context.Context, id int) (*models.Report, error) {
-	return s.reportDao.GetReportByID(ctx, id)
+	report, err := s.reportDao.GetReportByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("查询报告失败: %w", err)
+	}
+	return report, nil
 }
 
 // PodcastFilePath 返回报告对应播客文件的本地路径

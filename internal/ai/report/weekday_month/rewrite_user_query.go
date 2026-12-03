@@ -20,11 +20,11 @@ func rewriteUserQuery(ctx context.Context, llmInfo *types.LLMInfo, userQuery str
 
 	msgs, err := newGenQueryReWritingTemplate(ctx).Format(ctx, input)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("格式化改写模板失败: %w", err)
 	}
 	c, _, err := common.RunModelGenerate(ctx, llmInfo, "rewrite_user_query", msgs, openai.ChatCompletionResponseFormatTypeText, 5, 0, false)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("运行改写模型失败: %w", err)
 	}
 
 	// 将 Content 转换为 query

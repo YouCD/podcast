@@ -1,10 +1,10 @@
 package workflow
 
 import (
-	"fmt"
+	"errors"
 )
 
 var (
-	ErrNotLLMResult        = fmt.Errorf("not llm result")
-	ErrRSSSourceNotContent = fmt.Errorf("rss source not content")
+	ErrNotLLMResult        = errors.New("not llm result")
+	ErrRSSSourceNotContent = errors.New("rss source not content")
 )

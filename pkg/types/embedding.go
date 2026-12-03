@@ -2,7 +2,7 @@ package types
 
 import "time"
 
-//nolint:tagliatelle
+//nolint:tagliatelle // 字段命名与 yaml/json 配置键保持一致
 type Embedding struct {
 	APIKey    string `yaml:"apiKey" json:"apiKey"`
 	Model     string `yaml:"model" json:"model"`

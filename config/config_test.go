@@ -7,7 +7,7 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-func TestLoadAppConfig(t *testing.T) {
+func TestLoadAppConfig(_ *testing.T) {
 	// 初始化数据库连接
 	c, err := LoadAppConfig("")
 	if err != nil {

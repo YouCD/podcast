@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -38,7 +39,11 @@ func (t *uaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(req)
+	resp, err := base.RoundTrip(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errRoundTrip, err)
+	}
+	return resp, nil
 }
 
 // newHTTPClient 创建注入应用 User-Agent 的 HTTP 客户端
@@ -67,7 +72,7 @@ type openaiClient struct {
 func (o *openaiClient) embed(ctx context.Context, texts []string) ([][]float32, error) {
 	result, err := o.EmbedStrings(ctx, texts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("openai embedding 调用失败: %w", err)
 	}
 	vectors := make([][]float32, 0, len(result))
 	for _, vec := range result {
@@ -88,7 +93,7 @@ type dashscopeClient struct {
 func (d *dashscopeClient) embed(ctx context.Context, texts []string) ([][]float32, error) {
 	result, err := d.EmbedStrings(ctx, texts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("dashscope embedding 调用失败: %w", err)
 	}
 	vectors := make([][]float32, 0, len(result))
 	for _, vec := range result {
@@ -142,25 +147,35 @@ func (o *ollamaClient) embed(ctx context.Context, texts []string) ([][]float32, 
 	}
 	resp, err := o.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ollama embed 请求失败: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("读取 ollama embed 响应失败: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ollama embed http %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("%w %d: %s", errOllamaEmbedHTTP, resp.StatusCode, string(respBody))
 	}
 	var parsed ollamaEmbedResponse
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
 		return nil, fmt.Errorf("unmarshal ollama embed response: %w", err)
 	}
 	if len(parsed.Embeddings) == 0 {
-		return nil, fmt.Errorf("ollama embed returned empty embeddings")
+		return nil, errOllamaEmbedEmpty
 	}
 	return parsed.Embeddings, nil
 }
+
+var (
+	errOllamaEmbedHTTP   = errors.New("ollama embed http")
+	errOllamaEmbedEmpty  = errors.New("ollama embed returned empty embeddings")
+	errOllamaNoBaseURL   = errors.New("ollama embedding 需要配置 baseURL（如 http://192.168.1.188:11434）")
+	errOpenAINoBaseURL   = errors.New("openai embedding 需要配置 baseURL（如 http://192.168.111.126:8083/v1）")
+	errEmbeddingEmptyVec = errors.New("embedding returned empty vector")
+	errDimTooSmall       = errors.New("embedding 维度小于配置维度，请检查配置")
+	errRoundTrip         = errors.New("round trip 失败")
+)
 
 // NewEmbedder 创建 Embedding 客户端，支持 dashscope（默认）、ollama 与 openai（通用 OpenAI 兼容协议）
 func NewEmbedder(ctx context.Context, cfg *types.Embedding) (*Embedder, error) {
@@ -177,7 +192,7 @@ func NewEmbedder(ctx context.Context, cfg *types.Embedding) (*Embedder, error) {
 	switch provider {
 	case "ollama":
 		if cfg.BaseURL == "" {
-			return nil, fmt.Errorf("ollama embedding 需要配置 baseURL（如 http://192.168.1.188:11434）")
+			return nil, errOllamaNoBaseURL
 		}
 		var dimensions *int
 		if cfg.Dimension > 0 {
@@ -196,7 +211,7 @@ func NewEmbedder(ctx context.Context, cfg *types.Embedding) (*Embedder, error) {
 		}, nil
 	case "openai":
 		if cfg.BaseURL == "" {
-			return nil, fmt.Errorf("openai embedding 需要配置 baseURL（如 http://192.168.111.126:8083/v1）")
+			return nil, errOpenAINoBaseURL
 		}
 		var dimensions *int
 		if cfg.Dimension > 0 {
@@ -214,7 +229,7 @@ func NewEmbedder(ctx context.Context, cfg *types.Embedding) (*Embedder, error) {
 		})
 		if err != nil {
 			log.WithCtx(ctx).Error("NewEmbedder failed, init openai embed client err: %v", err)
-			return nil, err
+			return nil, fmt.Errorf("初始化 openai embedding 客户端失败: %w", err)
 		}
 		return &Embedder{
 			model:     cfg.Model,
@@ -235,7 +250,7 @@ func NewEmbedder(ctx context.Context, cfg *types.Embedding) (*Embedder, error) {
 		})
 		if err != nil {
 			log.WithCtx(ctx).Error("NewEmbedder failed, init dashscope embedder err: %v", err)
-			return nil, err
+			return nil, fmt.Errorf("初始化 dashscope embedding 客户端失败: %w", err)
 		}
 		return &Embedder{
 			model:     cfg.Model,
@@ -253,7 +268,7 @@ func (e *Embedder) CreateEmbeddings(ctx context.Context, content string) ([]floa
 		return nil, fmt.Errorf("embedding strings failed: %w", err)
 	}
 	if len(vectors) == 0 || len(vectors[0]) == 0 {
-		return nil, fmt.Errorf("embedding returned empty vector")
+		return nil, errEmbeddingEmptyVec
 	}
 	vec := vectors[0]
 	// 兜底校验：实际维度必须与配置（即 pgvector 表的 vector(N) 维度）一致，
@@ -267,7 +282,7 @@ func (e *Embedder) CreateEmbeddings(ctx context.Context, content string) ([]floa
 				"model", e.model, "expected", e.dimension, "actual", len(vec))
 			vec = truncateAndNormalize(vec, int(e.dimension))
 		} else {
-			return nil, fmt.Errorf("embedding 维度 %d 小于配置维度 %d（model=%s），请检查配置", len(vec), e.dimension, e.model)
+			return nil, fmt.Errorf("%w：%d < %d（model=%s）", errDimTooSmall, len(vec), e.dimension, e.model)
 		}
 	}
 	return vec, nil

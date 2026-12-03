@@ -27,33 +27,33 @@ func init() {
 	log.WithCtx(context.Background()).Infof("%#v", c)
 }
 
-func TestCommunityPostDao_FindByMD5(t *testing.T) {
+func TestCommunityPostDao_FindByMD5(_ *testing.T) {
 	dao := NewRssContentDao(models.GetDb())
-	//gotPost, err := dao.FindByMD5(context.Background(), "e90fa082a72794fcb54e079bd8d9b240")
-	//if gotPost == nil {
-	//	log.Errorf("错误: %v", err)
-	//	return
-	//}
-	//log.Infof("%#v", gotPost)
-	//if err != nil {
-	//	log.Errorf("错误: %v", err)
-	//}
+	// gotPost, err := dao.FindByMD5(context.Background(), "e90fa082a72794fcb54e079bd8d9b240")
+	// if gotPost == nil {
+	// 	log.Errorf("错误: %v", err)
+	// 	return
+	// }
+	// log.Infof("%#v", gotPost)
+	// if err != nil {
+	// 	log.Errorf("错误: %v", err)
+	// }
 	all, err := dao.FindAll(context.Background())
 	if err != nil {
 		log.WithCtx(context.Background()).Errorf("错误: %v", err)
 	}
-	//var val int
-	//var vals []int
+	// var val int
+	// var vals []int
 	for _, content := range all {
-		//lens := len([]rune(content.Content))
-		//if lens > val {
-		//	val = lens
-		//}
-		//vals = append(vals, lens)
+		// lens := len([]rune(content.Content))
+		// if lens > val {
+		// 	val = lens
+		// }
+		// vals = append(vals, lens)
 		if content.Dgraph == "" {
 			continue
 		}
-		var a interface{}
+		var a any
 
 		err := json.Unmarshal([]byte(content.Dgraph), &a)
 		if err != nil {
@@ -72,20 +72,19 @@ func TestCommunityPostDao_FindByMD5(t *testing.T) {
 			log.WithCtx(context.Background()).Errorf("错误: %v", err)
 			continue
 		}
-
 	}
-	//log.WithCtx(context.Background()).Infof("%d", val)
-	//slice.Sort(vals)
-	//log.WithCtx(context.Background()).Infof("%v", vals)
+	// log.WithCtx(context.Background()).Infof("%d", val)
+	// slice.Sort(vals)
+	// log.WithCtx(context.Background()).Infof("%v", vals)
 
-	//var aa int
-	//for _, i := range vals {
-	//	aa += i
-	//}
-	//fmt.Println("平均 ", aa/len(vals))
+	// var aa int
+	// for _, i := range vals {
+	// 	aa += i
+	// }
+	// fmt.Println("平均 ", aa/len(vals))
 }
 
-func Test_rssContentDao_FindByDateRange(t *testing.T) {
+func Test_rssContentDao_FindByDateRange(_ *testing.T) {
 	dao := NewRssContentDao(models.GetDb())
 	yesterday := time.Now().AddDate(0, 0, -1)
 	startDate := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, yesterday.Location())
@@ -107,7 +106,6 @@ func Test_rssContentDao_FindByDateRange(t *testing.T) {
 
 func Test_rssContentDao_FindByID(t *testing.T) {
 	ctx := context.Background()
-	llmInfo := config.Cfg.LLM.Normal
 	// 创建 RAG 引擎配置
 	ragCfg := &types.RagConfig{
 		PgVector: &types.PgVector{
@@ -123,7 +121,7 @@ func Test_rssContentDao_FindByID(t *testing.T) {
 			Model:  config.Cfg.Vector.Embedding.Model,
 		},
 	}
-	engine, err := rag.NewEngine(ctx, llmInfo, ragCfg)
+	engine, err := rag.NewEngine(ctx, ragCfg)
 	if err != nil {
 		t.Log("new engine error: %w", err)
 		return
@@ -143,21 +141,21 @@ func Test_rssContentDao_FindByID(t *testing.T) {
 	}
 
 	// 检索
-	//var query string
-	//for {
-	//	_, err := fmt.Scan(&query)
-	//	if err != nil {
-	//		log.WithCtx(ctx).Fatal(err)
-	//		continue
-	//	}
+	// var query string
+	// for {
+	// 	_, err := fmt.Scan(&query)
+	// 	if err != nil {
+	// 		log.WithCtx(ctx).Fatal(err)
+	// 		continue
+	// 	}
 	//
-	//	rsp, err := engine.Query(ctx, query)
-	//	if err != nil {
-	//		log.WithCtx(ctx).Fatal(err)
-	//	}
+	// 	rsp, err := engine.Query(ctx, query)
+	// 	if err != nil {
+	// 		log.WithCtx(ctx).Fatal(err)
+	// 	}
 	//
-	//	// 流式输出
-	//	for {
+	// 	// 流式输出
+	// 	for {
 	//		output, err := rsp.Recv()
 	//		if err == io.EOF {
 	//			break

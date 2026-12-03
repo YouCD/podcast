@@ -23,7 +23,7 @@ func saveReport(ctx context.Context, state *graphState) (*graphState, error) {
 	}
 	log.WithCtx(ctx).Info("更新报告")
 	// 更新现有报告
-	//nolint:modernize
+	//nolint:modernize // map[string]interface{} 是 GORM Updates 的入参类型，非本层可控
 	updates := make(map[string]interface{})
 
 	if state.Report.LLMResult != "" {

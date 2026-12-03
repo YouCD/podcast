@@ -67,7 +67,7 @@ func (p *Planner) CreatePlan(ctx context.Context, query string, toolsInfo []*sch
 	// 调用 LLM 生成计划
 	response, err := p.chatModel.Generate(ctx, messages, qwen.WithExtraHeader(config.GetUA()))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("生成执行计划失败: %w", err)
 	}
 
 	// 解析计划
@@ -97,7 +97,7 @@ func (p *Planner) Replan(ctx context.Context, currentPlan *Plan, executedSteps [
 
 	response, err := p.chatModel.Generate(ctx, messages, qwen.WithExtraHeader(config.GetUA()))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("重规划失败: %w", err)
 	}
 
 	// 解析新计划
@@ -233,12 +233,12 @@ func (p *Planner) strategyFor(name string) *types.ToolStrategy {
 }
 
 // truncateRunes 按 rune 截断字符串（避免截断中文/多字节字符）
-func truncateRunes(s string, max int) string {
+func truncateRunes(s string, maxRunes int) string {
 	r := []rune(s)
-	if len(r) <= max {
+	if len(r) <= maxRunes {
 		return s
 	}
-	return string(r[:max]) + "..."
+	return string(r[:maxRunes]) + "..."
 }
 
 // parsePlanResponse 解析 LLM 返回的计划
@@ -299,7 +299,7 @@ func extractJSON(text string) string {
 			if depth == 0 {
 				candidate := text[start : i+1]
 				// 验证 JSON 合法性
-				var temp interface{}
+				var temp any
 				if err := json.Unmarshal([]byte(candidate), &temp); err == nil {
 					return candidate
 				}
@@ -310,7 +310,7 @@ func extractJSON(text string) string {
 	}
 
 	// 如果提取的 JSON 不合法，尝试整体解析
-	var temp interface{}
+	var temp any
 	if err := json.Unmarshal([]byte(text), &temp); err == nil {
 		return text
 	}

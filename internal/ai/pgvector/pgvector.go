@@ -3,6 +3,8 @@ package pgvector
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"podcast/pkg/types"
@@ -89,7 +91,7 @@ func createDatabaseIfNotExists(ctx context.Context, cfg *types.PgVector) error {
 	if err != nil {
 		return fmt.Errorf("获取数据库连接失败: %w", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	// 检查数据库是否存在
 	var exists bool
@@ -104,7 +106,7 @@ func createDatabaseIfNotExists(ctx context.Context, cfg *types.PgVector) error {
 	}
 
 	// 创建数据库
-	createSQL := fmt.Sprintf("CREATE DATABASE %s", cfg.DBName)
+	createSQL := "CREATE DATABASE " + cfg.DBName
 	if err := db.Exec(createSQL).Error; err != nil {
 		return fmt.Errorf("创建数据库失败: %w", err)
 	}
@@ -131,7 +133,7 @@ func (p *PgVector) GetDB() *gorm.DB {
 }
 
 // DedupSearch 向量去重搜索
-func (p *PgVector) DedupSearch(ctx context.Context, queryVector []float32, collectionName string) (bool, string, float32, error) {
+func (p *PgVector) DedupSearch(_ context.Context, queryVector []float32, collectionName string) (bool, string, float32, error) {
 	endT := time.Now()
 	startT := endT.Add(-time.Hour * 24)
 
@@ -161,7 +163,7 @@ func (p *PgVector) DedupSearch(ctx context.Context, queryVector []float32, colle
 }
 
 // Query24HData 查询24小时内的数据
-func (p *PgVector) Query24HData(ctx context.Context, collectionName string) (map[string][]float32, error) {
+func (p *PgVector) Query24HData(_ context.Context, collectionName string) (map[string][]float32, error) {
 	endT := time.Now()
 	startT := endT.Add(-time.Hour * 24)
 
@@ -183,12 +185,7 @@ func (p *PgVector) Query24HData(ctx context.Context, collectionName string) (map
 
 	data := make(map[string][]float32)
 	for _, r := range results {
-		vector, err := stringToVector(r.Embedding)
-		if err != nil {
-			log.WithCtx(ctx).Errorw("解析向量失败", "title", r.Title, "error", err)
-			continue
-		}
-		data[r.Title] = vector
+		data[r.Title] = stringToVector(r.Embedding)
 	}
 
 	return data, nil
@@ -265,6 +262,22 @@ func (p *PgVector) CreateCollection(ctx context.Context, collectionName string) 
 	return nil
 }
 
+// Insert 插入数据
+func (p *PgVector) Insert(ctx context.Context, date time.Time, md5, title string, vectors []float32, collectionName string) error {
+	query := fmt.Sprintf(`
+		INSERT INTO %s (title, md5, date, embedding)
+		VALUES ($1, $2, $3, $4::halfvec)
+	`, collectionName)
+
+	err := p.db.Exec(query, title, md5, date, VectorToString(vectors)).Error
+	if err != nil {
+		return fmt.Errorf("插入数据失败: %w", err)
+	}
+
+	log.WithCtx(ctx).Infow("pgvector", "insert", title, "md5", md5)
+	return nil
+}
+
 // migrateRssVectorsChunking 为存量 rss_vectors 表补充分段支持：
 // 添加 chunk_index 列，把 md5 单列唯一约束改为 (md5, chunk_index) 复合唯一约束。
 // 存量整篇向量行保留为 chunk_index=0（重新向量化后会被删除替换）。
@@ -297,49 +310,33 @@ func (p *PgVector) migrateRssVectorsChunking(ctx context.Context, collectionName
 	return nil
 }
 
-// Insert 插入数据
-func (p *PgVector) Insert(ctx context.Context, date time.Time, md5, title string, vectors []float32, collectionName string) error {
-	query := fmt.Sprintf(`
-		INSERT INTO %s (title, md5, date, embedding)
-		VALUES ($1, $2, $3, $4::halfvec)
-	`, collectionName)
-
-	err := p.db.Exec(query, title, md5, date, VectorToString(vectors)).Error
-	if err != nil {
-		return fmt.Errorf("插入数据失败: %w", err)
-	}
-
-	log.WithCtx(ctx).Infow("pgvector", "insert", title, "md5", md5)
-	return nil
-}
-
 // VectorToString 将向量转换为 PostgreSQL 格式（导出供 RAG 工具等外部调用）
 func VectorToString(vector []float32) string {
-	result := "["
+	var sb strings.Builder
+	sb.Grow(len(vector) * 9)
+	sb.WriteByte('[')
 	for i, v := range vector {
 		if i > 0 {
-			result += ","
+			sb.WriteByte(',')
 		}
-		result += fmt.Sprintf("%f", v)
+		sb.WriteString(strconv.FormatFloat(float64(v), 'f', 6, 32))
 	}
-	result += "]"
-	return result
+	sb.WriteByte(']')
+	return sb.String()
 }
 
 // stringToVector 将 PostgreSQL 格式转换为向量
-func stringToVector(s string) ([]float32, error) {
-	var vector []float32
-	_, err := fmt.Sscanf(s, "[%f]", &vector)
-	if err != nil {
-		// 尝试另一种格式
-		vector = make([]float32, 0)
-		for _, v := range splitVectorString(s) {
-			var f float32
-			fmt.Sscanf(v, "%f", &f)
-			vector = append(vector, f)
+func stringToVector(s string) []float32 {
+	parts := splitVectorString(s)
+	vector := make([]float32, 0, len(parts))
+	for _, v := range parts {
+		f, err := strconv.ParseFloat(v, 32)
+		if err != nil {
+			continue
 		}
+		vector = append(vector, float32(f))
 	}
-	return vector, nil
+	return vector
 }
 
 // splitVectorString 分割向量字符串

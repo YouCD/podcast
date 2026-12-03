@@ -31,13 +31,24 @@ const maxStepResultLen = 8000
 // maxSummaryResultLen 最终答案摘要中单步结果的最大长度（字符）
 const maxSummaryResultLen = 4000
 
+var (
+	errUnknownTool       = errors.New("未知工具")
+	errToolNotInvokable  = errors.New("工具不支持直接调用")
+	errToolInfoFailed    = errors.New("获取工具信息失败")
+	errToolInvokedFailed = errors.New("工具调用失败")
+	errReactGenerateFail = errors.New("ReAct 兜底执行失败")
+	errFinalGenFailed    = errors.New("生成最终答案失败")
+	errFinalStreamFailed = errors.New("流式生成最终答案失败")
+	errStreamRecvFailed  = errors.New("读取消息流失败")
+)
+
 // truncateResult 截断超长结果（按 rune，避免截断多字节字符）
-func truncateResult(s string, max int) string {
+func truncateResult(s string, maxLen int) string {
 	runes := []rune(s)
-	if len(runes) <= max {
+	if len(runes) <= maxLen {
 		return s
 	}
-	return string(runes[:max]) + "\n...（结果过长已截断）"
+	return string(runes[:maxLen]) + "\n...（结果过长已截断）"
 }
 
 // PlanExecuteAgent Plan-and-Execute 模式的 Agent
@@ -69,7 +80,7 @@ type PlanExecuteAgentConfig struct {
 }
 
 // NewPlanExecuteAgent 创建 Plan-Execute Agent
-func NewPlanExecuteAgent(config *PlanExecuteAgentConfig) (*PlanExecuteAgent, error) {
+func NewPlanExecuteAgent(ctx context.Context, config *PlanExecuteAgentConfig) (*PlanExecuteAgent, error) {
 	if config.MaxReplan == 0 {
 		config.MaxReplan = 3
 	}
@@ -77,7 +88,7 @@ func NewPlanExecuteAgent(config *PlanExecuteAgentConfig) (*PlanExecuteAgent, err
 	// 工具名索引（用于步骤直调）
 	toolMap := make(map[string]tool.BaseTool, len(config.Tools))
 	for _, t := range config.Tools {
-		info, err := t.Info(context.Background())
+		info, err := t.Info(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("获取工具 %v 信息失败: %w", t, err)
 		}
@@ -85,7 +96,7 @@ func NewPlanExecuteAgent(config *PlanExecuteAgentConfig) (*PlanExecuteAgent, err
 	}
 
 	// ReAct 兜底执行器：仅在直调失败时使用，限制小步数防止失控
-	executor, err := react.NewAgent(context.Background(), &react.AgentConfig{
+	executor, err := react.NewAgent(ctx, &react.AgentConfig{
 		ToolCallingModel: config.ChatModel,
 		ToolsConfig: compose.ToolsNodeConfig{
 			Tools: config.Tools,
@@ -110,7 +121,7 @@ func NewPlanExecuteAgent(config *PlanExecuteAgentConfig) (*PlanExecuteAgent, err
 				schema.SystemMessage(fmt.Sprintf(executorPersonaTemplate, time.Now().Format("2006-01-02 15:04:05"))),
 			}, input...)
 		},
-		StreamToolCallChecker: func(ctx context.Context, sr *schema.StreamReader[*schema.Message]) (bool, error) {
+		StreamToolCallChecker: func(_ context.Context, sr *schema.StreamReader[*schema.Message]) (bool, error) {
 			defer sr.Close()
 			for {
 				msg, err := sr.Recv()
@@ -118,7 +129,7 @@ func NewPlanExecuteAgent(config *PlanExecuteAgentConfig) (*PlanExecuteAgent, err
 					if errors.Is(err, io.EOF) {
 						break
 					}
-					return false, err
+					return false, fmt.Errorf("%w: %w", errStreamRecvFailed, err)
 				}
 				if len(msg.ToolCalls) > 0 {
 					return true, nil
@@ -175,10 +186,7 @@ func (a *PlanExecuteAgent) Run(ctx context.Context, input *schema.Message, histo
 	})
 
 	// 3. 执行计划（含重规划循环）
-	plan, err = a.executeWithReplan(ctx, query, plan)
-	if err != nil {
-		return nil, err
-	}
+	a.executeWithReplan(ctx, query, plan)
 
 	// 4. 生成最终答案
 	finalAnswer, err := a.generateFinalAnswer(ctx, query, history)
@@ -218,25 +226,39 @@ func (a *PlanExecuteAgent) Stream(ctx context.Context, input *schema.Message, hi
 
 	// 发送计划信息
 	if a.messageHandler != nil {
-		planJSON, _ := json.Marshal(plan)
-		a.messageHandler(ctx, "plan_created", map[string]any{
-			"plan": string(planJSON),
-		})
+		planJSON, err := json.Marshal(plan)
+		if err != nil {
+			log.WithCtx(ctx).Errorf("序列化计划失败: %v", err)
+		} else {
+			a.messageHandler(ctx, "plan_created", map[string]any{
+				"plan": string(planJSON),
+			})
+		}
 	}
 
 	// 执行计划（含重规划循环）
-	plan, err = a.executeWithReplan(ctx, query, plan)
-	if err != nil {
-		return nil, err
-	}
+	a.executeWithReplan(ctx, query, plan)
 
 	// 生成最终答案（流式）
 	return a.streamFinalAnswer(ctx, query, history)
 }
 
+// GetCurrentPlan 获取当前计划
+func (a *PlanExecuteAgent) GetCurrentPlan() *Plan {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.currentPlan
+}
+
+// GetExecutedSteps 获取已执行的步骤
+func (a *PlanExecuteAgent) GetExecutedSteps() []PlanStep {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.executedSteps
+}
+
 // executeWithReplan 执行计划步骤，并按结果质量决定是否重规划
-// 返回最终计划（已完成步骤带 Result）
-func (a *PlanExecuteAgent) executeWithReplan(ctx context.Context, query string, plan *Plan) (*Plan, error) {
+func (a *PlanExecuteAgent) executeWithReplan(ctx context.Context, query string, plan *Plan) {
 	replanCount := 0
 	for {
 		// 执行未完成步骤（空计划直接跳过，用于简单问题直接回答）
@@ -295,13 +317,12 @@ func (a *PlanExecuteAgent) executeWithReplan(ctx context.Context, query string, 
 
 		plan = newPlan
 	}
-	return plan, nil
 }
 
 // resultsBefore 返回计划中 index 之前各步骤的结果（供当前步骤作上下文）
 func (a *PlanExecuteAgent) resultsBefore(plan *Plan, index int) []string {
-	var results []string
-	for i := 0; i < index; i++ {
+	results := make([]string, 0, index)
+	for i := range index {
 		results = append(results, plan.Steps[i].Result)
 	}
 	return results
@@ -386,19 +407,19 @@ func (a *PlanExecuteAgent) executeStep(ctx context.Context, query string, step *
 
 	// 1) 直接调用计划指定工具
 	if t, ok := a.toolMap[step.ToolName]; ok {
-		if result, err := invokeTool(ctx, t, step.ToolArgs); err == nil {
+		result, err := invokeTool(ctx, t, step.ToolArgs)
+		if err == nil {
 			step.Status = "completed"
 			step.Result = truncateResult(result, maxStepResultLen)
 			return step.Result, nil
-		} else {
-			log.WithCtx(ctx).Warnf("步骤 %d 直调 %s 失败: %v，降级 ReAct 兜底", step.ID, step.ToolName, err)
 		}
+		log.WithCtx(ctx).Warnf("步骤 %d 直调 %s 失败: %v，降级 ReAct 兜底", step.ID, step.ToolName, err)
 	} else {
 		// 未知工具：ReAct 兜底也没有该工具，直接失败以触发重规划
 		log.WithCtx(ctx).Warnf("步骤 %d 计划了未知工具 %s，快速失败", step.ID, step.ToolName)
 		step.Status = "failed"
 		step.Result = fmt.Sprintf("工具 %s 不存在，请改用可用工具", step.ToolName)
-		return step.Result, fmt.Errorf("未知工具: %s", step.ToolName)
+		return step.Result, fmt.Errorf("%w: %s", errUnknownTool, step.ToolName)
 	}
 
 	// 2) ReAct 兜底（小步数）
@@ -407,7 +428,7 @@ func (a *PlanExecuteAgent) executeStep(ctx context.Context, query string, step *
 	if err != nil {
 		step.Status = "failed"
 		step.Result = fmt.Sprintf("执行失败: %v", err)
-		return "", err
+		return "", fmt.Errorf("%w: %w", errReactGenerateFail, err)
 	}
 
 	step.Status = "completed"
@@ -418,9 +439,13 @@ func (a *PlanExecuteAgent) executeStep(ctx context.Context, query string, step *
 // invokeTool 直接调用工具（要求实现 tool.InvokableTool）
 func invokeTool(ctx context.Context, t tool.BaseTool, args string) (string, error) {
 	if it, ok := t.(tool.InvokableTool); ok {
-		return it.InvokableRun(ctx, args)
+		result, err := it.InvokableRun(ctx, args)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errToolInvokedFailed, err)
+		}
+		return result, nil
 	}
-	return "", fmt.Errorf("工具 %v 不支持直接调用", t)
+	return "", fmt.Errorf("%w: %v", errToolNotInvokable, t)
 }
 
 // buildExecutionPrompt 构建 ReAct 兜底执行提示
@@ -462,25 +487,11 @@ func (a *PlanExecuteAgent) getToolInfo(ctx context.Context) ([]*schema.ToolInfo,
 	for _, t := range a.tools {
 		info, err := t.Info(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errToolInfoFailed, err)
 		}
 		toolsInfo = append(toolsInfo, info)
 	}
 	return toolsInfo, nil
-}
-
-// GetCurrentPlan 获取当前计划
-func (a *PlanExecuteAgent) GetCurrentPlan() *Plan {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.currentPlan
-}
-
-// GetExecutedSteps 获取已执行的步骤
-func (a *PlanExecuteAgent) GetExecutedSteps() []PlanStep {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.executedSteps
 }
 
 // generateFinalAnswer 生成最终答案
@@ -495,7 +506,7 @@ func (a *PlanExecuteAgent) generateFinalAnswer(ctx context.Context, query string
 
 	response, err := a.chatModel.Generate(ctx, messages, qwen.WithExtraHeader(config.GetUA()))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errFinalGenFailed, err)
 	}
 
 	return response.Content, nil
@@ -511,7 +522,11 @@ func (a *PlanExecuteAgent) streamFinalAnswer(ctx context.Context, query string, 
 		schema.UserMessage(prompt),
 	}
 
-	return a.chatModel.Stream(ctx, messages)
+	stream, err := a.chatModel.Stream(ctx, messages)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errFinalStreamFailed, err)
+	}
+	return stream, nil
 }
 
 // emitEvent 发送事件

@@ -2,7 +2,7 @@ package models
 
 import "time"
 
-//nolint:tagliatelle
+//nolint:tagliatelle // 字段命名与数据库列名保持一致
 type Report struct {
 	ID             int        `gorm:"primaryKey;autoIncrement" json:"id"`
 	TimeArray      string     `gorm:"type:varchar(255);not null;default:'';comment:日期范围" json:"time_array"`

@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
-	"math/rand"
+	"math/big"
 	"strings"
 	"time"
 
@@ -17,7 +19,8 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-type retryChatModel struct {
+// RetryChatModel 带限流重试能力的 ChatModel 包装
+type RetryChatModel struct {
 	base           *qwen.ChatModel
 	maxRetry       int
 	backoff        func(attempt int) time.Duration
@@ -25,14 +28,22 @@ type retryChatModel struct {
 	responseFormat openai.ChatCompletionResponseFormatType
 }
 
+var (
+	errCreateChatModel = errors.New("创建聊天模型失败")
+	errModelStream     = errors.New("模型流式调用失败")
+	errCtxDoneRetry    = errors.New("限流重试期间上下文结束")
+	errModelGenerate   = errors.New("模型生成调用失败")
+	errBindTools       = errors.New("绑定工具失败")
+	errWithToolsAssert = errors.New("WithTools 返回的底层模型不是 qwen ChatModel")
+)
+
 func defaultBackoff(attempt int) time.Duration {
 	// 简单指数退避 + jitter
 	base := 500 * time.Millisecond
 	d := base * time.Duration(1<<attempt)
-	if d > 30*time.Second {
-		d = 30 * time.Second
-	}
-	jitter := time.Duration(rand.Intn(500)) * time.Millisecond
+	d = min(d, 30*time.Second)
+	n, _ := rand.Int(rand.Reader, big.NewInt(500))
+	jitter := time.Duration(n.Int64()) * time.Millisecond
 	return d + jitter
 }
 
@@ -51,7 +62,7 @@ func isRetryableRateLimit(err error) bool {
 }
 
 // NewRetryChatModel 使用指定模型创建带重试能力的 ChatModel（限流时指数退避重试同一模型）
-func NewRetryChatModel(ctx context.Context, llmInfo *types.LLMInfo, maxRetry int, backoff func(int) time.Duration, responseFormat openai.ChatCompletionResponseFormatType) (*retryChatModel, error) {
+func NewRetryChatModel(ctx context.Context, llmInfo *types.LLMInfo, maxRetry int, backoff func(int) time.Duration, responseFormat openai.ChatCompletionResponseFormatType) (*RetryChatModel, error) {
 	if maxRetry < 0 {
 		maxRetry = 0
 	}
@@ -61,10 +72,10 @@ func NewRetryChatModel(ctx context.Context, llmInfo *types.LLMInfo, maxRetry int
 
 	chatModel, err := pkg.NewChatModel(ctx, llmInfo, responseFormat, true)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errCreateChatModel, err)
 	}
 
-	return &retryChatModel{
+	return &RetryChatModel{
 		base:           chatModel,
 		maxRetry:       maxRetry,
 		backoff:        backoff,
@@ -73,7 +84,7 @@ func NewRetryChatModel(ctx context.Context, llmInfo *types.LLMInfo, maxRetry int
 	}, nil
 }
 
-func (r *retryChatModel) Stream(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+func (r *RetryChatModel) Stream(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	var lastErr error
 
 	for attempt := 0; attempt <= r.maxRetry; attempt++ {
@@ -83,7 +94,7 @@ func (r *retryChatModel) Stream(ctx context.Context, in []*schema.Message, opts 
 			lastErr = err
 			if !isRetryableRateLimit(err) {
 				// 非限流错误，直接返回
-				return nil, err
+				return nil, fmt.Errorf("%w: %w", errModelStream, err)
 			}
 			if attempt == r.maxRetry {
 				// 达到最大重试次数
@@ -96,7 +107,7 @@ func (r *retryChatModel) Stream(ctx context.Context, in []*schema.Message, opts 
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, fmt.Errorf("%w: %w", errCtxDoneRetry, ctx.Err())
 			}
 			continue
 		}
@@ -129,7 +140,7 @@ func (r *retryChatModel) Stream(ctx context.Context, in []*schema.Message, opts 
 	return nil, fmt.Errorf("unexpected: retry loop finished without return: %w", lastErr)
 }
 
-func (r *retryChatModel) Generate(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+func (r *RetryChatModel) Generate(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	var lastErr error
 	for attempt := 0; attempt <= r.maxRetry; attempt++ {
 		msg, err := r.base.Generate(ctx, in, opts...)
@@ -139,7 +150,7 @@ func (r *retryChatModel) Generate(ctx context.Context, in []*schema.Message, opt
 		lastErr = err
 
 		if !isRetryableRateLimit(err) {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errModelGenerate, err)
 		}
 		if attempt == r.maxRetry {
 			return nil, fmt.Errorf("rate limit retry exhausted: %w", lastErr)
@@ -150,26 +161,35 @@ func (r *retryChatModel) Generate(ctx context.Context, in []*schema.Message, opt
 		case <-time.After(wait):
 			log.WithCtx(ctx).Warnw("Retrying Generate", "attempt", attempt, "err", err)
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("%w: %w", errCtxDoneRetry, ctx.Err())
 		}
 	}
 	return nil, lastErr
 }
 
-func (r *retryChatModel) BindTools(tools []*schema.ToolInfo) error {
-	return r.base.BindTools(tools)
+func (r *RetryChatModel) BindTools(tools []*schema.ToolInfo) error {
+	if err := r.base.BindTools(tools); err != nil {
+		return fmt.Errorf("%w: %w", errBindTools, err)
+	}
+	return nil
 }
 
-func (r *retryChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+func (r *RetryChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	// 先调用 base 的 WithTools，得到新的 cli
 	newBase, err := r.base.WithTools(tools)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errBindTools, err)
 	}
 
-	// newBase 是 *qwen.ChatModel 类型，再包装一次 retry 层
-	return &retryChatModel{
-		base:           newBase.(*qwen.ChatModel), // 类型断言，假设能成功
+	// newBase 应为 *qwen.ChatModel 类型，断言失败则报错
+	qwenBase, ok := newBase.(*qwen.ChatModel)
+	if !ok {
+		return nil, errWithToolsAssert
+	}
+
+	// 再包装一次 retry 层
+	return &RetryChatModel{
+		base:           qwenBase,
 		maxRetry:       r.maxRetry,
 		backoff:        r.backoff,
 		llmInfo:        r.llmInfo,
@@ -177,11 +197,11 @@ func (r *retryChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingC
 	}, nil
 }
 
-func (r *retryChatModel) GetType() string {
+func (r *RetryChatModel) GetType() string {
 	return r.base.GetType()
 }
 
-func (r *retryChatModel) GetModelName() string {
+func (r *RetryChatModel) GetModelName() string {
 	if namer, ok := any(r.base).(interface{ GetModelName() string }); ok {
 		return namer.GetModelName()
 	}

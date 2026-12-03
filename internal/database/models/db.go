@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -12,6 +13,8 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+var errNilDbConfig = errors.New("database config is nil")
 
 var (
 	db   *gorm.DB
@@ -46,7 +49,7 @@ func GetDb() *gorm.DB {
 // NewDB 根据配置创建 *gorm.DB，供依赖注入使用（不设置全局 db）
 func NewDB(cfg *config.Config) (*gorm.DB, error) {
 	if cfg == nil || cfg.Database == nil || cfg.Database.PostgreSQL == nil {
-		return nil, fmt.Errorf("database config is nil")
+		return nil, errNilDbConfig
 	}
 	p := cfg.Database.PostgreSQL
 	dsn := fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=disable TimeZone=Asia/Shanghai",
@@ -96,7 +99,7 @@ func createDatabaseIfNotExists(ctx context.Context, cfg *config.PostgreSQL) erro
 	if err != nil {
 		return fmt.Errorf("获取数据库连接失败: %w", err)
 	}
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	// 检查数据库是否存在
 	var exists bool
@@ -111,7 +114,7 @@ func createDatabaseIfNotExists(ctx context.Context, cfg *config.PostgreSQL) erro
 	}
 
 	// 创建数据库
-	createSQL := fmt.Sprintf("CREATE DATABASE %s", cfg.DBName)
+	createSQL := "CREATE DATABASE " + cfg.DBName
 	if err := conn.Exec(createSQL).Error; err != nil {
 		return fmt.Errorf("创建数据库失败: %w", err)
 	}

@@ -33,7 +33,7 @@ func ConversationTitle(ctx context.Context, llm *types.LLMInfo, msg []*types.Mes
 		schema.UserMessage(fmt.Sprintf(PromptConversationTitle, string(marshal))),
 	}, qwen.WithExtraHeader(config.GetUA()))
 	if err != nil {
-		return "", fmt.Errorf("Generate error: %w", err)
+		return "", fmt.Errorf("generate error: %w", err)
 	}
 
 	return strings.TrimSpace(resp.Content), nil

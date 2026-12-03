@@ -16,9 +16,11 @@ func init() {
 		panic(err)
 	}
 	log.WithCtx(context.Background()).Infof("%#v", c)
-	models.Init(c)
+	if _, err := models.Init(c); err != nil {
+		panic(err)
+	}
 	//// 初始化Redis客户端
-	//if err := pkg.InitRedisClient(); err != nil {
+	// if err := pkg.InitRedisClient(); err != nil {
 	//	log.Errorf("警告: Redis初始化失败: %v", err)
 	//}
 }
@@ -28,5 +30,5 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.Invoke(context.Background(), "本周AI周报")
+	_, _ = c.Invoke(context.Background(), "本周AI周报")
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -100,42 +101,63 @@ func (t MsgType) String() string {
 const (
 	// Default event, applicable for scenarios not using events or not requiring event transmission,
 	// or for scenarios using events, non-zero values can be used to validate event legitimacy
+
 	EventType_None EventType = 0
+
 	// 1 ~ 49 for upstream Connection events
+
 	EventType_StartConnection  EventType = 1
 	EventType_StartTask        EventType = 1 // Alias of "StartConnection"
 	EventType_FinishConnection EventType = 2
 	EventType_FinishTask       EventType = 2 // Alias of "FinishConnection"
+
 	// 50 ~ 99 for downstream Connection events
 	// Connection established successfully
+
 	EventType_ConnectionStarted EventType = 50
 	EventType_TaskStarted       EventType = 50 // Alias of "ConnectionStarted"
 	// Connection failed (possibly due to authentication failure)
+
 	EventType_ConnectionFailed EventType = 51
 	EventType_TaskFailed       EventType = 51 // Alias of "ConnectionFailed"
 	// Connection ended
+
 	EventType_ConnectionFinished EventType = 52
 	EventType_TaskFinished       EventType = 52 // Alias of "ConnectionFinished"
+
 	// 100 ~ 149 for upstream Session events
+
 	EventType_StartSession  EventType = 100
 	EventType_CancelSession EventType = 101
 	EventType_FinishSession EventType = 102
+
 	// 150 ~ 199 for downstream Session events
+
 	EventType_SessionStarted  EventType = 150
 	EventType_SessionCanceled EventType = 151
 	EventType_SessionFinished EventType = 152
 	EventType_SessionFailed   EventType = 153
+
 	// Usage events
+
 	EventType_UsageResponse EventType = 154
 	EventType_ChargeData    EventType = 154 // Alias of "UsageResponse"
+
 	// 200 ~ 249 for upstream general events
+
 	EventType_TaskRequest  EventType = 200
 	EventType_UpdateConfig EventType = 201
+
 	// 250 ~ 299 for downstream general events
+
 	EventType_AudioMuted EventType = 250
+
 	// 300 ~ 349 for upstream TTS events
+
 	EventType_SayHello EventType = 300
+
 	// 350 ~ 399 for downstream TTS events
+
 	EventType_TTSSentenceStart     EventType = 350
 	EventType_TTSSentenceEnd       EventType = 351
 	EventType_TTSResponse          EventType = 352
@@ -144,106 +166,81 @@ const (
 	EventType_PodcastRoundResponse EventType = 361
 	EventType_PodcastRoundEnd      EventType = 362
 	EventType_PodcastEnd           EventType = 363
+
 	// 450 ~ 499 for downstream ASR events
+
 	EventType_ASRInfo     EventType = 450
 	EventType_ASRResponse EventType = 451
 	EventType_ASREnded    EventType = 459
+
 	// 500 ~ 549 for upstream dialogue events
 	// (Ground-Truth-Alignment) text for speech synthesis
+
 	EventType_ChatTTSText EventType = 500
+
 	// 550 ~ 599 for downstream dialogue events
+
 	EventType_ChatResponse EventType = 550
 	EventType_ChatEnded    EventType = 559
+
 	// 650 ~ 699 for downstream dialogue events
 	// Events for source (original) language subtitle.
+
 	EventType_SourceSubtitleStart    EventType = 650
 	EventType_SourceSubtitleResponse EventType = 651
 	EventType_SourceSubtitleEnd      EventType = 652
 	// Events for target (translation) language subtitle.
+
 	EventType_TranslationSubtitleStart    EventType = 653
 	EventType_TranslationSubtitleResponse EventType = 654
 	EventType_TranslationSubtitleEnd      EventType = 655
 )
 
+var eventTypeNames = map[EventType]string{
+	EventType_None:                        "EventType_None",
+	EventType_StartConnection:             "EventType_StartConnection",
+	EventType_FinishConnection:            "EventType_FinishConnection",
+	EventType_ConnectionStarted:           "EventType_ConnectionStarted",
+	EventType_ConnectionFailed:            "EventType_ConnectionFailed",
+	EventType_ConnectionFinished:          "EventType_ConnectionFinished",
+	EventType_StartSession:                "EventType_StartSession",
+	EventType_CancelSession:               "EventType_CancelSession",
+	EventType_FinishSession:               "EventType_FinishSession",
+	EventType_SessionStarted:              "EventType_SessionStarted",
+	EventType_SessionCanceled:             "EventType_SessionCanceled",
+	EventType_SessionFinished:             "EventType_SessionFinished",
+	EventType_SessionFailed:               "EventType_SessionFailed",
+	EventType_UsageResponse:               "EventType_UsageResponse",
+	EventType_TaskRequest:                 "EventType_TaskRequest",
+	EventType_UpdateConfig:                "EventType_UpdateConfig",
+	EventType_AudioMuted:                  "EventType_AudioMuted",
+	EventType_SayHello:                    "EventType_SayHello",
+	EventType_TTSSentenceStart:            "EventType_TTSSentenceStart",
+	EventType_TTSSentenceEnd:              "EventType_TTSSentenceEnd",
+	EventType_TTSResponse:                 "EventType_TTSResponse",
+	EventType_TTSEnded:                    "EventType_TTSEnded",
+	EventType_PodcastRoundStart:           "EventType_PodcastRoundStart",
+	EventType_PodcastRoundResponse:        "EventType_PodcastRoundResponse",
+	EventType_PodcastRoundEnd:             "EventType_PodcastRoundEnd",
+	EventType_ASRInfo:                     "EventType_ASRInfo",
+	EventType_ASRResponse:                 "EventType_ASRResponse",
+	EventType_ASREnded:                    "EventType_ASREnded",
+	EventType_ChatTTSText:                 "EventType_ChatTTSText",
+	EventType_ChatResponse:                "EventType_ChatResponse",
+	EventType_ChatEnded:                   "EventType_ChatEnded",
+	EventType_SourceSubtitleStart:         "EventType_SourceSubtitleStart",
+	EventType_SourceSubtitleResponse:      "EventType_SourceSubtitleResponse",
+	EventType_SourceSubtitleEnd:           "EventType_SourceSubtitleEnd",
+	EventType_TranslationSubtitleStart:    "EventType_TranslationSubtitleStart",
+	EventType_TranslationSubtitleResponse: "EventType_TranslationSubtitleResponse",
+	EventType_TranslationSubtitleEnd:      "EventType_TranslationSubtitleEnd",
+}
+
 func (t EventType) String() string {
-	switch t {
-	case EventType_None:
-		return "EventType_None"
-	case EventType_StartConnection:
-		return "EventType_StartConnection"
-	case EventType_FinishConnection:
-		return "EventType_FinishConnection"
-	case EventType_ConnectionStarted:
-		return "EventType_ConnectionStarted"
-	case EventType_ConnectionFailed:
-		return "EventType_ConnectionFailed"
-	case EventType_ConnectionFinished:
-		return "EventType_ConnectionFinished"
-	case EventType_StartSession:
-		return "EventType_StartSession"
-	case EventType_CancelSession:
-		return "EventType_CancelSession"
-	case EventType_FinishSession:
-		return "EventType_FinishSession"
-	case EventType_SessionStarted:
-		return "EventType_SessionStarted"
-	case EventType_SessionCanceled:
-		return "EventType_SessionCanceled"
-	case EventType_SessionFinished:
-		return "EventType_SessionFinished"
-	case EventType_SessionFailed:
-		return "EventType_SessionFailed"
-	case EventType_UsageResponse:
-		return "EventType_UsageResponse"
-	case EventType_TaskRequest:
-		return "EventType_TaskRequest"
-	case EventType_UpdateConfig:
-		return "EventType_UpdateConfig"
-	case EventType_AudioMuted:
-		return "EventType_AudioMuted"
-	case EventType_SayHello:
-		return "EventType_SayHello"
-	case EventType_TTSSentenceStart:
-		return "EventType_TTSSentenceStart"
-	case EventType_TTSSentenceEnd:
-		return "EventType_TTSSentenceEnd"
-	case EventType_TTSResponse:
-		return "EventType_TTSResponse"
-	case EventType_TTSEnded:
-		return "EventType_TTSEnded"
-	case EventType_PodcastRoundStart:
-		return "EventType_PodcastRoundStart"
-	case EventType_PodcastRoundResponse:
-		return "EventType_PodcastRoundResponse"
-	case EventType_PodcastRoundEnd:
-		return "EventType_PodcastRoundEnd"
-	case EventType_ASRInfo:
-		return "EventType_ASRInfo"
-	case EventType_ASRResponse:
-		return "EventType_ASRResponse"
-	case EventType_ASREnded:
-		return "EventType_ASREnded"
-	case EventType_ChatTTSText:
-		return "EventType_ChatTTSText"
-	case EventType_ChatResponse:
-		return "EventType_ChatResponse"
-	case EventType_ChatEnded:
-		return "EventType_ChatEnded"
-	case EventType_SourceSubtitleStart:
-		return "EventType_SourceSubtitleStart"
-	case EventType_SourceSubtitleResponse:
-		return "EventType_SourceSubtitleResponse"
-	case EventType_SourceSubtitleEnd:
-		return "EventType_SourceSubtitleEnd"
-	case EventType_TranslationSubtitleStart:
-		return "EventType_TranslationSubtitleStart"
-	case EventType_TranslationSubtitleResponse:
-		return "EventType_TranslationSubtitleResponse"
-	case EventType_TranslationSubtitleEnd:
-		return "EventType_TranslationSubtitleEnd"
-	default:
-		return fmt.Sprintf("EventType_(%d)", t)
+	if name, ok := eventTypeNames[t]; ok {
+		return name
 	}
+	return fmt.Sprintf("EventType_(%d)", t)
 }
 
 // 0                 1                 2                 3
@@ -283,9 +280,22 @@ type Message struct {
 	Payload []byte
 }
 
+var (
+	errDataTooShort        = errors.New("data too short")
+	errInsufficientHeader  = errors.New("insufficient header bytes")
+	errUnexpectedTrailing  = errors.New("unexpected data after message")
+	errUnsupportedMsgType  = errors.New("unsupported message type")
+	errSessionIDTooBig     = errors.New("session ID size exceeds max(uint32)")
+	errPayloadTooBig       = errors.New("payload size exceeds max(uint32)")
+	errUnexpectedWSMsgType = errors.New("unexpected Websocket message type")
+	errUnexpectedMsg       = errors.New("unexpected message")
+	errReadMsgFailed       = errors.New("读取 websocket 消息失败")
+	errWriteMsgFailed      = errors.New("写入 websocket 消息失败")
+)
+
 func NewMessageFromBytes(data []byte) (*Message, error) {
 	if len(data) < 3 {
-		return nil, fmt.Errorf("data too short: expected at least 3 bytes, got %d", len(data))
+		return nil, fmt.Errorf("%w: expected at least 3 bytes, got %d", errDataTooShort, len(data))
 	}
 
 	typeAndFlag := data[1]
@@ -346,7 +356,7 @@ func (m *Message) Marshal() ([]byte, error) {
 	}
 
 	if err := binary.Write(buf, binary.BigEndian, header); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("序列化消息头失败: %w", err)
 	}
 
 	writers, err := m.writers()
@@ -368,7 +378,7 @@ func (m *Message) Unmarshal(data []byte) error {
 
 	versionAndHeaderSize, err := buf.ReadByte()
 	if err != nil {
-		return err
+		return fmt.Errorf("读取版本/头部大小字节失败: %w", err)
 	}
 
 	m.Version = VersionBits(versionAndHeaderSize >> 4)
@@ -376,12 +386,12 @@ func (m *Message) Unmarshal(data []byte) error {
 
 	_, err = buf.ReadByte()
 	if err != nil {
-		return err
+		return fmt.Errorf("读取消息类型字节失败: %w", err)
 	}
 
 	serializationCompression, err := buf.ReadByte()
 	if err != nil {
-		return err
+		return fmt.Errorf("读取序列化/压缩字节失败: %w", err)
 	}
 
 	m.Serialization = SerializationBits(serializationCompression & 0b11110000)
@@ -391,7 +401,7 @@ func (m *Message) Unmarshal(data []byte) error {
 	readSize := 3
 	if paddingSize := headerSize - readSize; paddingSize > 0 {
 		if n, err := buf.Read(make([]byte, paddingSize)); err != nil || n < paddingSize {
-			return fmt.Errorf("insufficient header bytes: expected %d, got %d", paddingSize, n)
+			return fmt.Errorf("%w: expected %d, got %d", errInsufficientHeader, paddingSize, n)
 		}
 	}
 
@@ -407,13 +417,14 @@ func (m *Message) Unmarshal(data []byte) error {
 	}
 
 	if _, err := buf.ReadByte(); err != io.EOF {
-		return fmt.Errorf("unexpected data after message: %v", err)
+		return fmt.Errorf("%w: %w", errUnexpectedTrailing, err)
 	}
 
 	return nil
 }
 
-func (m *Message) writers() (writers []func(*bytes.Buffer) error, _ error) {
+func (m *Message) writers() ([]func(*bytes.Buffer) error, error) {
+	var writers []func(*bytes.Buffer) error
 	if m.MsgTypeFlag == MsgTypeFlagWithEvent {
 		writers = append(writers, m.writeEvent, m.writeSessionID)
 	}
@@ -426,7 +437,7 @@ func (m *Message) writers() (writers []func(*bytes.Buffer) error, _ error) {
 	case MsgTypeError:
 		writers = append(writers, m.writeErrorCode)
 	default:
-		return nil, fmt.Errorf("unsupported message type: %d", m.MsgType)
+		return nil, fmt.Errorf("%w: %d", errUnsupportedMsgType, m.MsgType)
 	}
 
 	writers = append(writers, m.writePayload)
@@ -434,7 +445,10 @@ func (m *Message) writers() (writers []func(*bytes.Buffer) error, _ error) {
 }
 
 func (m *Message) writeEvent(buf *bytes.Buffer) error {
-	return binary.Write(buf, binary.BigEndian, m.EventType)
+	if err := binary.Write(buf, binary.BigEndian, m.EventType); err != nil {
+		return fmt.Errorf("写入事件类型失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Message) writeSessionID(buf *bytes.Buffer) error {
@@ -446,11 +460,11 @@ func (m *Message) writeSessionID(buf *bytes.Buffer) error {
 
 	size := len(m.SessionID)
 	if size > math.MaxUint32 {
-		return fmt.Errorf("session ID size (%d) exceeds max(uint32)", size)
+		return fmt.Errorf("%w: %d", errSessionIDTooBig, size)
 	}
 
 	if err := binary.Write(buf, binary.BigEndian, uint32(size)); err != nil {
-		return err
+		return fmt.Errorf("写入会话 ID 长度失败: %w", err)
 	}
 
 	buf.WriteString(m.SessionID)
@@ -458,28 +472,35 @@ func (m *Message) writeSessionID(buf *bytes.Buffer) error {
 }
 
 func (m *Message) writeSequence(buf *bytes.Buffer) error {
-	return binary.Write(buf, binary.BigEndian, m.Sequence)
+	if err := binary.Write(buf, binary.BigEndian, m.Sequence); err != nil {
+		return fmt.Errorf("写入序列号失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Message) writeErrorCode(buf *bytes.Buffer) error {
-	return binary.Write(buf, binary.BigEndian, m.ErrorCode)
+	if err := binary.Write(buf, binary.BigEndian, m.ErrorCode); err != nil {
+		return fmt.Errorf("写入错误码失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Message) writePayload(buf *bytes.Buffer) error {
 	size := len(m.Payload)
 	if size > math.MaxUint32 {
-		return fmt.Errorf("payload size (%d) exceeds max(uint32)", size)
+		return fmt.Errorf("%w: %d", errPayloadTooBig, size)
 	}
 
 	if err := binary.Write(buf, binary.BigEndian, uint32(size)); err != nil {
-		return err
+		return fmt.Errorf("写入 payload 长度失败: %w", err)
 	}
 
 	buf.Write(m.Payload)
 	return nil
 }
 
-func (m *Message) readers() (readers []func(*bytes.Buffer) error, _ error) {
+func (m *Message) readers() ([]func(*bytes.Buffer) error, error) {
+	var readers []func(*bytes.Buffer) error
 	switch m.MsgType {
 	case MsgTypeFullClientRequest, MsgTypeFullServerResponse, MsgTypeFrontEndResultServer, MsgTypeAudioOnlyClient, MsgTypeAudioOnlyServer:
 		if m.MsgTypeFlag == MsgTypeFlagPositiveSeq || m.MsgTypeFlag == MsgTypeFlagNegativeSeq {
@@ -488,7 +509,7 @@ func (m *Message) readers() (readers []func(*bytes.Buffer) error, _ error) {
 	case MsgTypeError:
 		readers = append(readers, m.readErrorCode)
 	default:
-		return nil, fmt.Errorf("unsupported message type: %d", m.MsgType)
+		return nil, fmt.Errorf("%w: %d", errUnsupportedMsgType, m.MsgType)
 	}
 
 	if m.MsgTypeFlag == MsgTypeFlagWithEvent {
@@ -500,7 +521,10 @@ func (m *Message) readers() (readers []func(*bytes.Buffer) error, _ error) {
 }
 
 func (m *Message) readEvent(buf *bytes.Buffer) error {
-	return binary.Read(buf, binary.BigEndian, &m.EventType)
+	if err := binary.Read(buf, binary.BigEndian, &m.EventType); err != nil {
+		return fmt.Errorf("读取事件类型失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Message) readSessionID(buf *bytes.Buffer) error {
@@ -513,7 +537,7 @@ func (m *Message) readSessionID(buf *bytes.Buffer) error {
 
 	var size uint32
 	if err := binary.Read(buf, binary.BigEndian, &size); err != nil {
-		return err
+		return fmt.Errorf("读取会话 ID 长度失败: %w", err)
 	}
 
 	if size > 0 {
@@ -533,7 +557,7 @@ func (m *Message) readConnectID(buf *bytes.Buffer) error {
 
 	var size uint32
 	if err := binary.Read(buf, binary.BigEndian, &size); err != nil {
-		return err
+		return fmt.Errorf("读取连接 ID 长度失败: %w", err)
 	}
 
 	if size > 0 {
@@ -544,17 +568,23 @@ func (m *Message) readConnectID(buf *bytes.Buffer) error {
 }
 
 func (m *Message) readSequence(buf *bytes.Buffer) error {
-	return binary.Read(buf, binary.BigEndian, &m.Sequence)
+	if err := binary.Read(buf, binary.BigEndian, &m.Sequence); err != nil {
+		return fmt.Errorf("读取序列号失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Message) readErrorCode(buf *bytes.Buffer) error {
-	return binary.Read(buf, binary.BigEndian, &m.ErrorCode)
+	if err := binary.Read(buf, binary.BigEndian, &m.ErrorCode); err != nil {
+		return fmt.Errorf("读取错误码失败: %w", err)
+	}
+	return nil
 }
 
 func (m *Message) readPayload(buf *bytes.Buffer) error {
 	var size uint32
 	if err := binary.Read(buf, binary.BigEndian, &size); err != nil {
-		return err
+		return fmt.Errorf("读取 payload 长度失败: %w", err)
 	}
 
 	if size > 0 {
@@ -568,8 +598,10 @@ func (m *Message) readPayload(buf *bytes.Buffer) error {
 func GzipCompressData(input []byte) []byte {
 	var b bytes.Buffer
 	w := gzip.NewWriter(&b)
-	w.Write(input)
-	w.Close()
+	if _, err := w.Write(input); err != nil {
+		return nil
+	}
+	_ = w.Close()
 	return b.Bytes()
 }
 
@@ -578,17 +610,17 @@ func GzipDecompressData(input []byte) []byte {
 	b := bytes.NewBuffer(input)
 	r, _ := gzip.NewReader(b)
 	out, _ := io.ReadAll(r)
-	r.Close()
+	_ = r.Close()
 	return out
 }
 
 func ReceiveMessage(conn *websocket.Conn) (*Message, error) {
 	mt, frame, err := conn.ReadMessage()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errReadMsgFailed, err)
 	}
 	if mt != websocket.BinaryMessage && mt != websocket.TextMessage {
-		return nil, fmt.Errorf("unexpected Websocket message type: %d", mt)
+		return nil, fmt.Errorf("%w: %d", errUnexpectedWSMsgType, mt)
 	}
 	msg, err := NewMessageFromBytes(frame)
 	if err != nil {
@@ -605,7 +637,7 @@ func WaitForEvent(conn *websocket.Conn, msgType MsgType, eventType EventType) (*
 			return nil, err
 		}
 		if msg.MsgType != msgType || msg.EventType != eventType {
-			return nil, fmt.Errorf("unexpected message: %s", msg)
+			return nil, fmt.Errorf("%w: %s", errUnexpectedMsg, msg)
 		}
 		if msg.MsgType == msgType && msg.EventType == eventType {
 			return msg, nil
@@ -624,7 +656,10 @@ func FullClientRequest(conn *websocket.Conn, payload []byte) error {
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func AudioOnlyClient(conn *websocket.Conn, payload []byte, flag MsgTypeFlagBits) error {
@@ -638,7 +673,10 @@ func AudioOnlyClient(conn *websocket.Conn, payload []byte, flag MsgTypeFlagBits)
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func StartConnection(conn *websocket.Conn) error {
@@ -653,7 +691,10 @@ func StartConnection(conn *websocket.Conn) error {
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func FinishConnection(conn *websocket.Conn) error {
@@ -668,7 +709,10 @@ func FinishConnection(conn *websocket.Conn) error {
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func StartSession(conn *websocket.Conn, payload []byte, sessionID string) error {
@@ -684,7 +728,10 @@ func StartSession(conn *websocket.Conn, payload []byte, sessionID string) error 
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func FinishSession(conn *websocket.Conn, sessionID string) error {
@@ -700,7 +747,10 @@ func FinishSession(conn *websocket.Conn, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func CancelSession(conn *websocket.Conn, sessionID string) error {
@@ -716,7 +766,10 @@ func CancelSession(conn *websocket.Conn, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }
 
 func TaskRequest(conn *websocket.Conn, payload []byte, sessionID string) error {
@@ -732,5 +785,8 @@ func TaskRequest(conn *websocket.Conn, payload []byte, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return conn.WriteMessage(websocket.BinaryMessage, frame)
+	if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		return fmt.Errorf("%w: %w", errWriteMsgFailed, err)
+	}
+	return nil
 }

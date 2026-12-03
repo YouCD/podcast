@@ -53,16 +53,6 @@ Rss内容：{{.content}}`),
 	)
 }
 
-// 创建清理模板
-func newCleanTemplate() prompt.ChatTemplate {
-	return prompt.FromMessages(
-		schema.FString,
-		schema.SystemMessage(PromptCleanContent),
-		schema.UserMessage(`Rss内容：
-{content}`),
-	)
-}
-
 func newRssDgraphTemplate(categories string) prompt.ChatTemplate {
 	/*
 		财经 / 行业洞察

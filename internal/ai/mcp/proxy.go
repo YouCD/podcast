@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -17,13 +18,16 @@ import (
 var (
 	mcpProxy *McpProxy
 	once     sync.Once
+
+	errToolNotFound   = errors.New("tool not found")
+	errClientNotFound = errors.New("client not found")
+	errMcpURLMissing  = errors.New("MCP 客户端 URL 不存在")
 )
 
 type McpProxy struct {
 	clientMap map[string]*client.Client
 	cacheTool map[string]string
 	urlMap    map[string]*types.Mcp // 保存URL用于重连
-	ctx       context.Context       // 保存上下文用于创建新客户端
 	mutex     sync.RWMutex          // 保护clientMap的并发访问
 }
 
@@ -46,68 +50,14 @@ func InitMcpProxy(ctx context.Context, mcpProxyConfig map[string]*types.Mcp) *Mc
 			clientMap: clientMap,
 			cacheTool: cacheTool,
 			urlMap:    urlMap,
-			ctx:       ctx,
 		}
 	})
 	log.WithCtx(ctx).Infof("启动MCP代理,代理数量: %d", len(clientMap))
 
 	// 启动健康检查协程
-	go mcpProxy.healthCheck()
+	go mcpProxy.healthCheck(ctx)
 
 	return mcpProxy
-}
-
-// healthCheck 定期检查客户端连接状态并尝试重连
-func (m *McpProxy) healthCheck() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-m.ctx.Done():
-			log.WithCtx(context.Background()).Info("健康检查已停止")
-			return
-		case <-ticker.C:
-			m.checkAndReconnect()
-		}
-	}
-}
-
-// checkAndReconnect 检查并重新连接失效的客户端
-func (m *McpProxy) checkAndReconnect() {
-	m.mutex.Lock()
-	defer m.mutex.Unlock()
-
-	for name, url := range m.urlMap {
-		// 尝试通过一个轻量级操作检查连接是否有效
-		cc, exists := m.clientMap[name]
-		if !exists {
-			log.WithCtx(context.Background()).Warnf("客户端 %s 不存在，尝试创建新连接", name)
-			c, err := newClient(m.ctx, url)
-			if err != nil {
-				log.WithCtx(context.Background()).Warnf("创建客户端 %s 失败: %v", name, err)
-				continue
-			}
-			m.clientMap[name] = c
-			log.WithCtx(context.Background()).Infof("客户端 %s 创建成功", name)
-			continue
-		}
-
-		// 检查现有连接
-		_, err := cc.ListTools(m.ctx, mcp.ListToolsRequest{})
-		if err != nil {
-			log.WithCtx(context.Background()).Warnf("检测到客户端 %s 连接失效: %v，正在尝试重连...", name, err)
-
-			// 尝试重新连接
-			c, err := newClient(m.ctx, url)
-			if err != nil {
-				log.WithCtx(context.Background()).Warnf("重连客户端 %s 失败: %v", name, err)
-				continue
-			}
-			m.clientMap[name] = c
-			log.WithCtx(context.Background()).Infof("客户端 %s 重连成功", name)
-		}
-	}
 }
 
 func (m *McpProxy) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
@@ -116,10 +66,10 @@ func (m *McpProxy) ListTools(ctx context.Context) ([]*mcp.Tool, error) {
 
 	var tools []*mcp.Tool
 	for clientName, mClient := range m.clientMap {
-		log.WithCtx(context.Background()).Infof("正在获取 %s 的工具列表", clientName)
+		log.WithCtx(ctx).Infof("正在获取 %s 的工具列表", clientName)
 		listTools, err := mClient.ListTools(ctx, mcp.ListToolsRequest{})
 		if err != nil {
-			log.WithCtx(context.Background()).Debugf("Failed to list tools for %s: %v", clientName, err)
+			log.WithCtx(ctx).Debugf("Failed to list tools for %s: %v", clientName, err)
 			continue
 		}
 		for _, t := range listTools.Tools {
@@ -136,48 +86,25 @@ func (m *McpProxy) CallTool(ctx context.Context, request mcp.CallToolRequest) (*
 	m.mutex.RUnlock()
 
 	if !ok {
-		return nil, errors.New("tool not found")
+		return nil, errToolNotFound
 	}
 
 	// 先尝试获取客户端
 	mcpClient, err := m.GetClientByNme(cName)
 	if err != nil {
 		// 如果获取失败，尝试重新连接
-		m.mutex.Lock()
-		url, exists := m.urlMap[cName]
-		if exists {
-			log.WithCtx(context.Background()).Infof("客户端 %s 不存在，尝试重新连接", cName)
-			c, err := newClient(ctx, url)
-			if err != nil {
-				log.WithCtx(context.Background()).Errorf("Failed to reconnect to %s: %v", cName, err)
-				return nil, err
-			}
-			m.clientMap[cName] = c
-			mcpClient = c
+		mcpClient, err = m.reconnectWithLock(ctx, cName, err)
+		if err != nil {
+			return nil, err
 		}
-		m.mutex.Unlock()
 	}
 
 	result, err := mcpClient.CallTool(ctx, request)
 	if err != nil {
-		// 如果调用失败，可能是连接问题，尝试重新连接
-		m.mutex.Lock()
-		if url, exists := m.urlMap[cName]; exists {
-			log.WithCtx(context.Background()).Infof("调用工具失败，尝试重新连接 %s: %v", cName, err)
-			c, err := newClient(ctx, url)
-			if err != nil {
-				log.WithCtx(context.Background()).Errorf("Failed to reconnect to %s: %v", cName, err)
-				m.mutex.Unlock()
-				return nil, err
-			}
-			m.clientMap[cName] = c
-			m.mutex.Unlock()
-			// 重试一次
-			return c.CallTool(ctx, request)
-		}
-		m.mutex.Unlock()
+		// 如果调用失败，可能是连接问题，尝试重新连接并重试一次
+		return m.reconnectAndRetry(ctx, cName, request, err)
 	}
-	return result, err
+	return result, nil
 }
 
 func (m *McpProxy) GetClientByNme(name string) (*client.Client, error) {
@@ -187,7 +114,105 @@ func (m *McpProxy) GetClientByNme(name string) (*client.Client, error) {
 	if c, ok := m.clientMap[name]; ok {
 		return c, nil
 	}
-	return nil, errors.New("client not found")
+	return nil, errClientNotFound
+}
+
+// reconnectWithLock 客户端获取失败后尝试重连，重连失败时返回原始错误
+func (m *McpProxy) reconnectWithLock(ctx context.Context, cName string, originalErr error) (*client.Client, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	c, err := m.reconnectClient(ctx, cName)
+	if err != nil {
+		return nil, originalErr
+	}
+	return c, nil
+}
+
+// reconnectAndRetry 调用失败后重连客户端并重试工具调用一次
+func (m *McpProxy) reconnectAndRetry(ctx context.Context, cName string, request mcp.CallToolRequest, originalErr error) (*mcp.CallToolResult, error) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	c, err := m.reconnectClient(ctx, cName)
+	if err != nil {
+		return nil, fmt.Errorf("调用 MCP 工具 %s 失败: %w", request.Params.Name, originalErr)
+	}
+
+	res, retryErr := c.CallTool(ctx, request)
+	if retryErr != nil {
+		return nil, fmt.Errorf("调用 MCP 工具 %s 失败（重连后重试）: %w", request.Params.Name, retryErr)
+	}
+	return res, nil
+}
+
+// reconnectClient 重连 MCP 客户端并更新客户端映射（调用方需持有写锁）
+func (m *McpProxy) reconnectClient(ctx context.Context, cName string) (*client.Client, error) {
+	url, exists := m.urlMap[cName]
+	if !exists {
+		return nil, errMcpURLMissing
+	}
+	log.WithCtx(ctx).Infof("重新连接 MCP 客户端 %s", cName)
+	c, err := newClient(ctx, url)
+	if err != nil {
+		log.WithCtx(ctx).Errorf("Failed to reconnect to %s: %v", cName, err)
+		return nil, fmt.Errorf("重连 MCP 客户端 %s 失败: %w", cName, err)
+	}
+	m.clientMap[cName] = c
+	return c, nil
+}
+
+// healthCheck 定期检查客户端连接状态并尝试重连
+func (m *McpProxy) healthCheck(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.WithCtx(ctx).Info("健康检查已停止")
+			return
+		case <-ticker.C:
+			m.checkAndReconnect(ctx)
+		}
+	}
+}
+
+// checkAndReconnect 检查并重新连接失效的客户端
+func (m *McpProxy) checkAndReconnect(ctx context.Context) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+
+	for name, url := range m.urlMap {
+		// 尝试通过一个轻量级操作检查连接是否有效
+		cc, exists := m.clientMap[name]
+		if !exists {
+			log.WithCtx(ctx).Warnf("客户端 %s 不存在，尝试创建新连接", name)
+			c, err := newClient(ctx, url)
+			if err != nil {
+				log.WithCtx(ctx).Warnf("创建客户端 %s 失败: %v", name, err)
+				continue
+			}
+			m.clientMap[name] = c
+			log.WithCtx(ctx).Infof("客户端 %s 创建成功", name)
+			continue
+		}
+
+		// 检查现有连接
+		_, err := cc.ListTools(ctx, mcp.ListToolsRequest{})
+		if err != nil {
+			log.WithCtx(ctx).Warnf("检测到客户端 %s 连接失效: %v，正在尝试重连...", name, err)
+
+			// 尝试重新连接
+			c, newErr := newClient(ctx, url)
+			if newErr != nil {
+				log.WithCtx(ctx).Warnf("重连客户端 %s 失败: %v", name, newErr)
+				continue
+			}
+			m.clientMap[name] = c
+			log.WithCtx(ctx).Infof("客户端 %s 重连成功", name)
+		}
+	}
 }
 
 func newClient(ctx context.Context, mcpInfo *types.Mcp) (*client.Client, error) {
@@ -196,19 +221,19 @@ func newClient(ctx context.Context, mcpInfo *types.Mcp) (*client.Client, error) 
 		transport.WithHTTPHeaders(mcpInfo.Headers),
 	)
 	if err != nil {
-		log.WithCtx(context.Background()).Errorf("Failed to init SSE transport for %s: %v", mcpInfo.URL, err)
-		return nil, err
+		log.WithCtx(ctx).Errorf("Failed to init SSE transport for %s: %v", mcpInfo.URL, err)
+		return nil, fmt.Errorf("初始化 MCP 传输 %s 失败: %w", mcpInfo.URL, err)
 	}
 
 	mcpClient := client.NewClient(tr)
 
 	if err := mcpClient.Start(ctx); err != nil {
-		log.WithCtx(context.Background()).Errorf("Failed to start transport for %s: %v", mcpInfo.URL, err)
-		return nil, err
+		log.WithCtx(ctx).Errorf("Failed to start transport for %s: %v", mcpInfo.URL, err)
+		return nil, fmt.Errorf("启动 MCP 客户端 %s 失败: %w", mcpInfo.URL, err)
 	}
 	if _, err := mcpClient.Initialize(ctx, mcp.InitializeRequest{}); err != nil {
-		log.WithCtx(context.Background()).Errorf("MCP initialize error for %s: %v", mcpInfo.URL, err)
-		return nil, err
+		log.WithCtx(ctx).Errorf("MCP initialize error for %s: %v", mcpInfo.URL, err)
+		return nil, fmt.Errorf("MCP 初始化 %s 失败: %w", mcpInfo.URL, err)
 	}
 	return mcpClient, nil
 }

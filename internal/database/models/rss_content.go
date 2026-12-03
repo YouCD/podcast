@@ -4,7 +4,7 @@ import (
 	"time"
 )
 
-//nolint:tagliatelle
+//nolint:tagliatelle // 字段命名与数据库列名保持一致
 type RssContent struct {
 	ID         int        `gorm:"primaryKey;autoIncrement" json:"id"`
 	Title      string     `gorm:"type:varchar(255);not null;comment:标题" json:"title"`

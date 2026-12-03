@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -38,8 +37,8 @@ func init() {
 
 var rootCmd = &cobra.Command{
 	Use:  Name,
-	Long: fmt.Sprintf("%s is an application that aggregates RSS feeds, processes them with LLM and provides a web interface", Name),
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+	Long: Name + " is an application that aggregates RSS feeds, processes them with LLM and provides a web interface",
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 		if cmd.Name() == "version" {
 			return
 		}
@@ -57,7 +56,7 @@ var rootCmd = &cobra.Command{
 		loadedCfg = cfg
 		loadedDB = db
 	},
-	Run: func(cmd *cobra.Command, args []string) {
+	Run: func(cmd *cobra.Command, _ []string) {
 		ctx := cmd.Context()
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -83,8 +82,9 @@ var rootCmd = &cobra.Command{
 		r := routes.SetupRouter(container)
 		// 在 goroutine 中启动服务
 		srv := &http.Server{
-			Addr:    loadedCfg.Global.HostPort,
-			Handler: r,
+			Addr:              loadedCfg.Global.HostPort,
+			Handler:           r,
+			ReadHeaderTimeout: 10 * time.Second,
 		}
 		go func() {
 			log.WithCtx(cmd.Context()).Infof("server listening at: http://%s", srv.Addr)

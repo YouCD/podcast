@@ -403,10 +403,17 @@ type Dgraph struct {
 	client *dgo.Dgraph
 }
 
+var (
+	errDgraphConnect  = errors.New("连接 Dgraph 失败")
+	errUpsertByName   = errors.New("按名称更新实体失败")
+	errNewEntityNoUID = errors.New("新建实体未返回 uid")
+	errNoData         = errors.New("未查询到数据")
+)
+
 func New(host string) (*Dgraph, error) {
-	client, err := dgo.Open(fmt.Sprintf("dgraph://%s", host))
+	client, err := dgo.Open("dgraph://" + host)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errDgraphConnect, err)
 	}
 
 	d := &Dgraph{client: client}
@@ -464,7 +471,10 @@ func (d *Dgraph) UpsertByName(ctx context.Context, name string, data map[string]
 	// 把 data 注入 uid(v)
 	data["uid"] = "uid(v)"
 
-	setJSON, _ := json.Marshal(data)
+	setJSON, err := json.Marshal(data)
+	if err != nil {
+		return fmt.Errorf("序列化实体数据失败: %w", err)
+	}
 
 	mu := &api.Mutation{
 		SetJson: setJSON,
@@ -476,154 +486,10 @@ func (d *Dgraph) UpsertByName(ctx context.Context, name string, data map[string]
 		CommitNow: true,
 	}
 
-	_, err := d.client.NewTxn().Do(ctx, req)
-	if err != nil {
-		return err
+	if _, err := d.client.NewTxn().Do(ctx, req); err != nil {
+		return fmt.Errorf("%w: %w", errUpsertByName, err)
 	}
 	return nil
-}
-
-// QueryOne 查询单个实体
-func (d *Dgraph) QueryOne(ctx context.Context, name string) (*types.Node, error) {
-	/*
-		{
-		  company(func: eq(name, "OpenAI")) {
-		    uid
-		    name
-		    aliases
-		  }
-		}
-	*/
-	// 定义查询字符串
-	dql := `
-    query Company($name: string) {
-        company(func: eq(name, $name)) {
-            uid
-            name
-            aliases
-        }
-    }`
-
-	// 定义变量映射
-	vars := map[string]string{"$name": name}
-
-	// 执行查询
-	resp, err := d.client.NewTxn().QueryWithVars(ctx, dql, vars)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query: %w", err)
-	}
-
-	var n types.Node
-	toString := jsoniter.Get(resp.Json, "company").Get(0).ToString()
-	err = jsoniter.Unmarshal([]byte(toString), &n)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal JSON,str: %s ,err: %w", toString, err)
-	}
-
-	return &n, nil
-}
-
-func (d *Dgraph) UpsertEntity(ctx context.Context, name string, dtype string, newAliases []string) (string, error) {
-	var alias []string
-	for _, n := range newAliases {
-		alias = append(alias, strings.ToLower(n))
-	}
-
-	// 1. 先查询现有实体和它的 aliases
-	query := `
-	query {
-	  q(func: eq(name, "` + name + `")) {
-	    uid
-	    aliases
-	  }
-	}`
-
-	resp, err := d.client.NewTxn().Query(ctx, query)
-	if err != nil {
-		return "", fmt.Errorf("failed to query entity: %w", err)
-	}
-
-	var existing struct {
-		Q []struct {
-			UID     string   `json:"uid"`
-			Aliases []string `json:"aliases"`
-		} `json:"q"`
-	}
-
-	var uid string
-	var finalAliases []string
-
-	if err := json.Unmarshal(resp.Json, &existing); err != nil {
-		return "", fmt.Errorf("failed to unmarshal: %w", err)
-	}
-
-	if len(existing.Q) > 0 {
-		// 实体已存在，合并 aliases
-		uid = existing.Q[0].UID
-		existingAliases := existing.Q[0].Aliases
-
-		// 使用 map 去重合并
-		aliasSet := make(map[string]bool)
-		for _, a := range existingAliases {
-			aliasSet[a] = true
-		}
-		for _, a := range alias {
-			aliasSet[a] = true
-		}
-
-		finalAliases = make([]string, 0, len(aliasSet))
-		for a := range aliasSet {
-			finalAliases = append(finalAliases, a)
-		}
-
-		// 使用具体的 uid 更新
-		data := map[string]any{
-			"uid":     uid,
-			"aliases": finalAliases,
-		}
-
-		setJSON, _ := json.Marshal(data)
-		mu := &api.Mutation{SetJson: setJSON}
-		req := &api.Request{
-			Mutations: []*api.Mutation{mu},
-			CommitNow: true,
-		}
-
-		_, err = d.client.NewTxn().Do(ctx, req)
-		if err != nil {
-			return "", fmt.Errorf("failed to update aliases: %w", err)
-		}
-
-		return uid, nil
-	} else {
-		// 实体不存在，新建
-		data := map[string]any{
-			"uid":         "_:new" + name,
-			"name":        name,
-			"dgraph.type": dtype,
-		}
-
-		if len(newAliases) > 0 {
-			data["aliases"] = newAliases
-		}
-
-		setJSON, _ := json.Marshal(data)
-		mu := &api.Mutation{SetJson: setJSON}
-		req := &api.Request{
-			Mutations: []*api.Mutation{mu},
-			CommitNow: true,
-		}
-
-		resp, err := d.client.NewTxn().Do(ctx, req)
-		if err != nil {
-			return "", fmt.Errorf("failed to create entity: %w", err)
-		}
-
-		for _, uid := range resp.Uids {
-			return uid, nil
-		}
-		return "", fmt.Errorf("uid not found for new entity %s", name)
-	}
 }
 
 func (d *Dgraph) UpsertRelation(ctx context.Context, payload *types.DgraphPayload) error {
@@ -665,6 +531,303 @@ func (d *Dgraph) UpsertRelation(ctx context.Context, payload *types.DgraphPayloa
 		return fmt.Errorf("failed to upsert relations: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+/*
+func (d *Dgraph) QueryType(ctx context.Context, t string) error {
+	// 动态构建查询语句
+	dql := fmt.Sprintf(`
+{
+  data(func: type(%#v)) {
+    uid
+    name
+    aliases
+  }
+}
+	`, t)
+
+	// 执行查询
+	resp, err := d.client.NewTxn().Query(ctx, dql)
+	if err != nil {
+		return fmt.Errorf("failed to query: %w", err)
+	}
+
+	// 打印查询结果
+
+	return nil
+}
+
+*/
+
+func (d *Dgraph) QueryAliases(ctx context.Context, name string) (string, error) {
+	// 动态构建查询语句
+	dql := fmt.Sprintf(`
+{
+  q(func: eq(aliases, %#v)) {
+    uid
+    name
+    aliases
+	dgraph.type
+  }
+}
+`, name)
+
+	// 执行查询
+	resp, err := d.client.NewTxn().Query(ctx, dql)
+	if err != nil {
+		return "", fmt.Errorf("failed to query: %w", err)
+	}
+
+	for _, uid := range resp.GetUids() {
+		return uid, nil
+	}
+
+	return "", nil
+}
+
+func (d *Dgraph) Query(ctx context.Context, dql string) (*types.DgraphResp, error) {
+	// 执行查询
+	resp, err := d.client.NewTxn().Query(ctx, dql)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query: %w", err)
+	}
+
+	payload := struct {
+		Q []types.DgraphNode `json:"q"`
+	}{}
+	err = json.Unmarshal(resp.GetJson(), &payload)
+	if err != nil {
+		log.WithCtx(ctx).Errorw("Query", "error", err)
+		return nil, fmt.Errorf("failed to unmarshal JSON: %w", err)
+	}
+	nodes := make(map[string]*types.DgraphNode)
+	edges := []*types.DgraphEdge{}
+
+	for _, node := range payload.Q {
+		node.Category = 1
+		node.ID = node.Name
+		nodes[node.Name] = &node
+		for p, predicate := range node.Predicates {
+			for _, edge := range predicate {
+				edge.Category = 4
+				edge.ID = edge.Name
+				nodes[edge.Name] = &edge
+				edges = append(edges, &types.DgraphEdge{
+					Source: node.Name,
+					Target: edge.Name,
+					Value:  p,
+				})
+				// fmt.Printf("%s -- [%s] -->  %s \n", node.Name, p, edge.Name)
+			}
+		}
+	}
+
+	// 打印查询结果
+	var n []*types.DgraphNode
+	for _, node := range nodes {
+		n = append(n, node)
+	}
+	var r types.DgraphResp
+	if len(n) > 0 {
+		r.Nodes = n
+	}
+	// edges 在函数开头已初始化为非 nil 空切片，显式赋值保证 JSON 输出 edges: [] 而非 null
+	r.Edges = edges
+	// 无节点才是真正的“无数据”（实体不存在于图库）；
+	// 节点存在但无边属于合法的孤立节点，应正常返回
+	if len(n) == 0 {
+		return nil, errNoData
+	}
+	return &r, nil
+}
+
+func (d *Dgraph) Predicates(ctx context.Context, dql string) (string, error) {
+	// 执行查询
+	resp, err := d.client.NewTxn().Query(ctx, dql)
+	if err != nil {
+		return "", fmt.Errorf("failed to query: %w", err)
+	}
+
+	payload := struct {
+		Q []types.DgraphNode `json:"q"`
+	}{}
+	err = json.Unmarshal(resp.GetJson(), &payload)
+	if err != nil {
+		log.WithCtx(ctx).Errorw("Query", "error", err)
+		return "", fmt.Errorf("failed to unmarshal JSON: %w", err)
+	}
+	var predicates []string
+	for _, node := range payload.Q {
+		for p, predicate := range node.Predicates {
+			for _, edge := range predicate {
+				predicates = append(predicates, fmt.Sprintf("[%s - %s - %s]", node.Name, p, edge.Name))
+			}
+		}
+	}
+
+	return strings.Join(predicates, "\n"), nil
+}
+
+// upsertRelation 通过 Upsert DQL 插入一条实体关系
+
+// QueryOne 查询单个实体
+func (d *Dgraph) QueryOne(ctx context.Context, name string) (*types.Node, error) {
+	/*
+		{
+		  company(func: eq(name, "OpenAI")) {
+		    uid
+		    name
+		    aliases
+		  }
+		}
+	*/
+	// 定义查询字符串
+	dql := `
+    query Company($name: string) {
+        company(func: eq(name, $name)) {
+            uid
+            name
+            aliases
+        }
+    }`
+
+	// 定义变量映射
+	vars := map[string]string{"$name": name}
+
+	// 执行查询
+	resp, err := d.client.NewTxn().QueryWithVars(ctx, dql, vars)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query: %w", err)
+	}
+
+	var n types.Node
+	toString := jsoniter.Get(resp.GetJson(), "company").Get(0).ToString()
+	err = jsoniter.Unmarshal([]byte(toString), &n)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal JSON,str: %s ,err: %w", toString, err)
+	}
+
+	return &n, nil
+}
+
+func (d *Dgraph) UpsertEntity(ctx context.Context, name string, dtype string, newAliases []string) (string, error) {
+	alias := make([]string, 0, len(newAliases))
+	for _, n := range newAliases {
+		alias = append(alias, strings.ToLower(n))
+	}
+
+	// 1. 先查询现有实体和它的 aliases
+	query := `
+	query {
+	  q(func: eq(name, "` + name + `")) {
+	    uid
+	    aliases
+	  }
+	}`
+
+	resp, err := d.client.NewTxn().Query(ctx, query)
+	if err != nil {
+		return "", fmt.Errorf("failed to query entity: %w", err)
+	}
+
+	var existing struct {
+		Q []struct {
+			UID     string   `json:"uid"`
+			Aliases []string `json:"aliases"`
+		} `json:"q"`
+	}
+
+	if err := json.Unmarshal(resp.GetJson(), &existing); err != nil {
+		return "", fmt.Errorf("failed to unmarshal: %w", err)
+	}
+
+	uid, err := d.upsertEntity(ctx, name, dtype, newAliases, alias, &existing)
+	if err != nil {
+		return "", err
+	}
+	return uid, nil
+}
+
+// upsertEntity 根据查询结果更新已有实体的别名或创建新实体
+func (d *Dgraph) upsertEntity(ctx context.Context, name, dtype string, newAliases, alias []string, existing *struct {
+	Q []struct {
+		UID     string   `json:"uid"`
+		Aliases []string `json:"aliases"`
+	} `json:"q"`
+},
+) (string, error) {
+	if len(existing.Q) == 0 {
+		// 实体不存在，新建
+		return d.createEntity(ctx, name, dtype, newAliases)
+	}
+	// 实体已存在，合并 aliases 后更新
+	return d.updateEntityAliases(ctx, existing.Q[0].UID, mergeAliases(existing.Q[0].Aliases, alias))
+}
+
+// mergeAliases 合并已有别名与新别名并去重
+func mergeAliases(existingAliases, alias []string) []string {
+	aliasSet := make(map[string]bool, len(existingAliases)+len(alias))
+	for _, a := range existingAliases {
+		aliasSet[a] = true
+	}
+	for _, a := range alias {
+		aliasSet[a] = true
+	}
+	merged := make([]string, 0, len(aliasSet))
+	for a := range aliasSet {
+		merged = append(merged, a)
+	}
+	return merged
+}
+
+// updateEntityAliases 更新已有实体的别名
+func (d *Dgraph) updateEntityAliases(ctx context.Context, uid string, finalAliases []string) (string, error) {
+	data := map[string]any{
+		"uid":     uid,
+		"aliases": finalAliases,
+	}
+	setJSON, err := json.Marshal(data)
+	if err != nil {
+		return "", fmt.Errorf("序列化别名数据失败: %w", err)
+	}
+	mu := &api.Mutation{SetJson: setJSON}
+	req := &api.Request{
+		Mutations: []*api.Mutation{mu},
+		CommitNow: true,
+	}
+	if _, err := d.client.NewTxn().Do(ctx, req); err != nil {
+		return "", fmt.Errorf("failed to update aliases: %w", err)
+	}
+	return uid, nil
+}
+
+// createEntity 创建新实体并返回其 uid
+func (d *Dgraph) createEntity(ctx context.Context, name, dtype string, newAliases []string) (string, error) {
+	data := map[string]any{
+		"uid":         "_:new" + name,
+		"name":        name,
+		"dgraph.type": dtype,
+	}
+	if len(newAliases) > 0 {
+		data["aliases"] = newAliases
+	}
+	setJSON, err := json.Marshal(data)
+	if err != nil {
+		return "", fmt.Errorf("序列化实体数据失败: %w", err)
+	}
+	mu := &api.Mutation{SetJson: setJSON}
+	req := &api.Request{
+		Mutations: []*api.Mutation{mu},
+		CommitNow: true,
+	}
+	resp, err := d.client.NewTxn().Do(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("failed to create entity: %w", err)
+	}
+	for _, uid := range resp.GetUids() {
+		return uid, nil
+	}
+	return "", fmt.Errorf("%w: %s", errNewEntityNoUID, name)
 }
 
 func (d *Dgraph) upsertRelation(ctx context.Context, fromUID, toUID, predicate string, edge *types.Edge) error {
@@ -731,148 +894,4 @@ func (d *Dgraph) upsertRelation(ctx context.Context, fromUID, toUID, predicate s
 	}
 
 	return nil
-}
-
-/*
-func (d *Dgraph) QueryType(ctx context.Context, t string) error {
-	// 动态构建查询语句
-	dql := fmt.Sprintf(`
-{
-  data(func: type(%#v)) {
-    uid
-    name
-    aliases
-  }
-}
-	`, t)
-
-	// 执行查询
-	resp, err := d.client.NewTxn().Query(ctx, dql)
-	if err != nil {
-		return fmt.Errorf("failed to query: %w", err)
-	}
-
-	// 打印查询结果
-
-	return nil
-}
-
-*/
-
-func (d *Dgraph) QueryAliases(ctx context.Context, name string) (string, error) {
-	// 动态构建查询语句
-	dql := fmt.Sprintf(`
-{
-  q(func: eq(aliases, %#v)) {
-    uid
-    name
-    aliases
-	dgraph.type
-  }
-}
-`, name)
-
-	// 执行查询
-	resp, err := d.client.NewTxn().Query(ctx, dql)
-	if err != nil {
-		return "", fmt.Errorf("failed to query: %w", err)
-	}
-
-	for _, uid := range resp.Uids {
-		return uid, nil
-	}
-	//
-	//var n types.Node
-	//toString := jsoniter.Get(resp.Json, "company").Get(0).ToString()
-	//err = jsoniter.Unmarshal([]byte(toString), &n)
-	//if err != nil {
-	//	return "", fmt.Errorf("failed to unmarshal JSON: %w", err)
-	//}
-	//
-	//// 打印查询结果
-
-	return "", nil
-}
-
-func (d *Dgraph) Query(ctx context.Context, dql string) (*types.DgraphResp, error) {
-	// 执行查询
-	resp, err := d.client.NewTxn().Query(ctx, dql)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query: %w", err)
-	}
-
-	payload := struct {
-		Q []types.DgraphNode `json:"q"`
-	}{}
-	err = json.Unmarshal(resp.Json, &payload)
-	if err != nil {
-		log.WithCtx(ctx).Errorw("Query", "error", err)
-		return nil, fmt.Errorf("failed to unmarshal JSON: %w", err)
-	}
-	nodes := make(map[string]*types.DgraphNode)
-	edges := []*types.DgraphEdge{}
-
-	for _, node := range payload.Q {
-		node.Category = 1
-		node.ID = node.Name
-		nodes[node.Name] = &node
-		for p, predicate := range node.Predicates {
-			for _, edge := range predicate {
-				edge.Category = 4
-				edge.ID = edge.Name
-				nodes[edge.Name] = &edge
-				edges = append(edges, &types.DgraphEdge{
-					Source: node.Name,
-					Target: edge.Name,
-					Value:  p,
-				})
-				// fmt.Printf("%s -- [%s] -->  %s \n", node.Name, p, edge.Name)
-			}
-		}
-	}
-
-	// 打印查询结果
-	var n []*types.DgraphNode
-	for _, node := range nodes {
-		n = append(n, node)
-	}
-	var r types.DgraphResp
-	if len(n) > 0 {
-		r.Nodes = n
-	}
-	// edges 在函数开头已初始化为非 nil 空切片，显式赋值保证 JSON 输出 edges: [] 而非 null
-	r.Edges = edges
-	// 无节点才是真正的“无数据”（实体不存在于图库）；
-	// 节点存在但无边属于合法的孤立节点，应正常返回
-	if len(n) == 0 {
-		return nil, fmt.Errorf("no data found")
-	}
-	return &r, nil
-}
-
-func (d *Dgraph) Predicates(ctx context.Context, dql string) (string, error) {
-	// 执行查询
-	resp, err := d.client.NewTxn().Query(ctx, dql)
-	if err != nil {
-		return "", fmt.Errorf("failed to query: %w", err)
-	}
-
-	payload := struct {
-		Q []types.DgraphNode `json:"q"`
-	}{}
-	err = json.Unmarshal(resp.Json, &payload)
-	if err != nil {
-		log.WithCtx(ctx).Errorw("Query", "error", err)
-		return "", fmt.Errorf("failed to unmarshal JSON: %w", err)
-	}
-	var predicates []string
-	for _, node := range payload.Q {
-		for p, predicate := range node.Predicates {
-			for _, edge := range predicate {
-				predicates = append(predicates, fmt.Sprintf("[%s - %s - %s]", node.Name, p, edge.Name))
-			}
-		}
-	}
-
-	return strings.Join(predicates, "\n"), nil
 }

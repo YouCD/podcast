@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -21,6 +22,13 @@ import (
 )
 
 var _ RssServiceProvider = (*RssHandler)(nil)
+
+var (
+	errDgraphPayloadParse = errors.New("解析Dgraph数据失败")
+	errDgraphClientInit   = errors.New("创建Dgraph客户端失败")
+	errDgraphQuery        = errors.New("查询Dgraph失败")
+	errDgraphEmpty        = errors.New("无Dgraph数据")
+)
 
 // RssServiceProvider 供测试或替换注入
 type RssServiceProvider interface {
@@ -43,16 +51,12 @@ func NewRssHandler(rssService *service.RssService, contentLen int, dgraphHost st
 func (r *RssHandler) GetRssService() *service.RssService { return r.rssService }
 
 // TimeStayRequest 定义接收time_stay和md5字段的请求结构体
-//
-//nolint:all
 type TimeStayRequest struct {
 	TimeStay int    `json:"time_stay"`
 	MD5      string `json:"md5"`
 }
 
 // RssContentResponse Rss响应结构体，不包含LLMHTML字段
-//
-//nolint:all
 type RssContentResponse struct {
 	ID         int               `json:"id"`
 	Title      string            `json:"title"`
@@ -117,7 +121,7 @@ func (r *RssHandler) HandleTimeStayAndMD5(c *gin.Context) {
 	}
 	err := r.rssService.UpdateTimeStay(c.Request.Context(), req.MD5, req.TimeStay)
 	if err != nil {
-		if err == service.ErrRssNotFound {
+		if errors.Is(err, service.ErrRssNotFound) {
 			ErrorWithMessage(c, fmt.Sprintf("Content with MD5 %s not found.", req.MD5))
 		} else {
 			ErrorWithMessage(c, "Failed to update database record.")
@@ -174,85 +178,14 @@ func (r *RssHandler) GetLLMHTMLByID(c *gin.Context) {
 	}
 
 	current := toRssResponse(rss, htmlStr)
-	resp, err := r.dgraphResp(c, rss.Dgraph)
-	if err != nil {
+	if resp, err := r.dgraphResp(c, rss.Dgraph); err != nil && !errors.Is(err, errDgraphEmpty) {
 		log.WithCtx(c).Errorw("dgraph", "error", err)
-	}
-	if resp != nil {
+	} else if resp != nil {
 		current.Dgraph = resp
 		log.WithCtx(c).Infow("dgraph", "node", len(resp.Nodes), "edge", len(resp.Edges))
 	}
-	next, err := r.rssService.FindByIDWithNextLLMHTML(c.Request.Context(), id, rss.Categories, withCreatedAt)
-	if err != nil {
-		Success(c, gin.H{"current": current, "next": nil})
-		return
-	}
 
-	if next != nil {
-		nextHtmlStr, err := template.GetHTMLTemplateManager(r.contentLen).RenderFromJSON(c, next)
-		if err == nil {
-			nextItem := toRssResponse(next, nextHtmlStr)
-
-			resp, err = r.dgraphResp(c, next.Dgraph)
-			if err != nil {
-				log.WithCtx(c).Warnw("dgraph", "error", err)
-			}
-			if resp != nil {
-				nextItem.Dgraph = resp
-			}
-
-			Success(c, gin.H{"current": current, "next": nextItem})
-			return
-		}
-	}
-	Success(c, gin.H{"current": current, "next": nil})
-}
-
-func (r *RssHandler) dgraphResp(ctx context.Context, dgraphStr string) (*types.DgraphResp, error) {
-	if strings.TrimSpace(dgraphStr) == "" {
-		return nil, nil
-	}
-	var payload types.DgraphPayload
-	err := json.Unmarshal([]byte(dgraphStr), &payload)
-	if err != nil {
-		log.WithCtx(ctx).Errorw("dgraph", "error", err)
-		return nil, fmt.Errorf("解析Dgraph数据失败: %v", err)
-	}
-
-	d, err := dgraph.New(r.dgraphHost)
-	if err != nil {
-		log.WithCtx(ctx).Errorw("dgraph", "error", err)
-		return nil, fmt.Errorf("创建Dgraph客户端失败: %v", err)
-	}
-	var nodes []string
-	for _, node := range payload.Set {
-		one, err := d.QueryOne(ctx, node.Name)
-		if err != nil {
-			log.WithCtx(ctx).Errorw("dgraph", "error", err)
-			continue
-		}
-		nodes = append(nodes, one.Uid)
-	}
-	uids := strings.Join(nodes, ",")
-	dql := fmt.Sprintf(`{
-  q(func: uid(%s)) {
-    uid
-    dgraph.type
-    expand(_all_) {
-      uid
-      name
-      dgraph.type
-      expand(_all_) {
-        uid
-        name
-        dgraph.type
-      }
-    }
-  }
-}
-`, uids)
-
-	return d.Query(ctx, dql)
+	Success(c, gin.H{"current": current, "next": r.loadNextItem(c, id, rss.Categories, withCreatedAt)})
 }
 
 // UpdateRssContent 更新Rss内容
@@ -372,4 +305,76 @@ func (r *RssHandler) NotRead(c *gin.Context) {
 		return
 	}
 	Success(c, toCommunityPostResponseSlice(content))
+}
+
+// loadNextItem 查找并渲染“下一篇”内容（渲染失败或不存在时返回 nil）
+func (r *RssHandler) loadNextItem(c *gin.Context, id, categories string, withCreatedAt bool) *RssContentResponse {
+	next, err := r.rssService.FindByIDWithNextLLMHTML(c.Request.Context(), id, categories, withCreatedAt)
+	if err != nil || next == nil {
+		return nil
+	}
+	nextHtmlStr, err := template.GetHTMLTemplateManager(r.contentLen).RenderFromJSON(c, next)
+	if err != nil {
+		return nil
+	}
+	nextItem := toRssResponse(next, nextHtmlStr)
+	resp, err := r.dgraphResp(c, next.Dgraph)
+	if err != nil && !errors.Is(err, errDgraphEmpty) {
+		log.WithCtx(c).Warnw("dgraph", "error", err)
+	}
+	if resp != nil {
+		nextItem.Dgraph = resp
+	}
+	return nextItem
+}
+
+// dgraphResp 查询文章关联的 Dgraph 图谱数据（无数据时返回 errDgraphEmpty）
+func (r *RssHandler) dgraphResp(ctx context.Context, dgraphStr string) (*types.DgraphResp, error) {
+	if strings.TrimSpace(dgraphStr) == "" {
+		return nil, errDgraphEmpty
+	}
+	var payload types.DgraphPayload
+	if err := json.Unmarshal([]byte(dgraphStr), &payload); err != nil {
+		log.WithCtx(ctx).Errorw("dgraph", "error", err)
+		return nil, fmt.Errorf("%w: %w", errDgraphPayloadParse, err)
+	}
+
+	d, err := dgraph.New(r.dgraphHost)
+	if err != nil {
+		log.WithCtx(ctx).Errorw("dgraph", "error", err)
+		return nil, fmt.Errorf("%w: %w", errDgraphClientInit, err)
+	}
+	var nodes []string
+	for _, node := range payload.Set {
+		one, err := d.QueryOne(ctx, node.Name)
+		if err != nil {
+			log.WithCtx(ctx).Errorw("dgraph", "error", err)
+			continue
+		}
+		nodes = append(nodes, one.Uid)
+	}
+	uids := strings.Join(nodes, ",")
+	dql := fmt.Sprintf(`{
+  q(func: uid(%s)) {
+    uid
+    dgraph.type
+    expand(_all_) {
+      uid
+      name
+      dgraph.type
+      expand(_all_) {
+        uid
+        name
+        dgraph.type
+      }
+    }
+  }
+}
+`, uids)
+
+	resp, err := d.Query(ctx, dql)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDgraphQuery, err)
+	}
+	return resp, nil
 }

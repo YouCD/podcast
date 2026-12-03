@@ -25,7 +25,10 @@ func TestUnmarshalLLMFormat(t *testing.T) {
 		t.Fatalf("bad edges: %+v", edges)
 	}
 	// 重新序列化后不应出现 "predicates" 对象键，谓词应保持平铺
-	out, _ := json.Marshal(p)
+	out, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("remarshal payload: %v", err)
+	}
 	if strings.Contains(string(out), `"predicates"`) {
 		t.Fatalf("marshaled output contains predicates object: %s", out)
 	}

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,10 @@ import (
 )
 
 var (
+	errEmptyDate         = errors.New("empty date")
+	errInvalidDateFormat = errors.New("日期格式错误，期望 YYYY-MM-DD")
+	errStartAfterEnd     = errors.New("start_date must not be later than end_date")
+
 	searchRss = mcp.NewTool(
 		"news_search", mcp.WithDescription("功能：获取新闻内容，按类别与可选日期范围；不传日期时返回最近 24H 未读内容"),
 		mcp.WithString("categories", mcp.Description("新闻类别，逗号分隔支持多值；缺值时 24H 时 default 科技，日期范围时 全部类别")),
@@ -28,7 +33,7 @@ var (
 func ParseDate(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return time.Time{}, fmt.Errorf("empty date")
+		return time.Time{}, errEmptyDate
 	}
 
 	for _, layout := range []string{"2006-01-02", "2006-01-02 15:04:05", "2006/01/02", "2006.01.02"} {
@@ -37,7 +42,7 @@ func ParseDate(s string) (time.Time, error) {
 			return t, nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("日期格式错误，期望 YYYY-MM-DD，输入: %s", s)
+	return time.Time{}, fmt.Errorf("%w，输入: %s", errInvalidDateFormat, s)
 }
 
 // SearchRss 按类别与可选日期范围获取新闻内容
@@ -89,7 +94,7 @@ func SearchRss(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolR
 	startOfDay := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, start.Location())
 	endOfDay := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, end.Location()).Add(24*time.Hour - time.Second)
 	if endOfDay.Before(startOfDay) {
-		return nil, fmt.Errorf("start_date must not be later than end_date")
+		return nil, errStartAfterEnd
 	}
 	// 模型规划宽范围是常见误规划，硬失败会触发无谓 replan；
 	// 自动收敛到以 end 为锚点的最近 31 天，并在结果头部注明
@@ -129,7 +134,7 @@ func SearchRss(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolR
 // splitCategories 逗号分隔类别串转 slice，filter 空白项
 func splitCategories(s string) []string {
 	var out []string
-	for _, c := range strings.Split(s, ",") {
+	for c := range strings.SplitSeq(s, ",") {
 		if c = strings.TrimSpace(c); c != "" {
 			out = append(out, c)
 		}

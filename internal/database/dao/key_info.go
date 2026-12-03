@@ -105,8 +105,6 @@ func (dao *keyInfoDao) FindByGenre(ctx context.Context, genre int) ([]*models.Ke
 // 参数: keyname 键名, genre 类型
 // 返回: KeyInfo指针和错误信息
 // 特殊情况: 当没有找到匹配的记录时，返回nil和错误信息
-//
-//nolint:all
 func (dao *keyInfoDao) FindByKeynameAndGenre(ctx context.Context, keyname string, genre int) (keyInfo *models.KeyInfo, err error) {
 	err = dao.db.Model(&models.KeyInfo{}).WithContext(ctx).Where("key_name = ? AND genre = ?", keyname, genre).Scan(&keyInfo).Error
 	return keyInfo, err

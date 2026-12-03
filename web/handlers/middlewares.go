@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"podcast/internal/service"
@@ -37,8 +38,9 @@ func RequestIDMiddleware() gin.HandlerFunc {
 
 		// 将新 context 设置回请求
 		c.Request = c.Request.WithContext(ctx)
-		value := ctx.Value("request_id").(string)
-		c.Header("X-Request-Id", value)
+		if value, ok := ctx.Value("request_id").(string); ok {
+			c.Header("X-Request-Id", value)
+		}
 		// 处理请求
 		c.Next()
 	}
@@ -63,11 +65,11 @@ func JwtMiddleware(userService *service.UserService) gin.HandlerFunc {
 			return
 		}
 
-		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		token, err := jwt.Parse(tokenString, func(_ *jwt.Token) (any, error) {
 			return []byte(userService.Token()), nil
 		})
 		if err != nil {
-			if err == jwt.ErrSignatureInvalid {
+			if errors.Is(err, jwt.ErrSignatureInvalid) {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "无效的token签名"})
 				c.Abort()
 				return

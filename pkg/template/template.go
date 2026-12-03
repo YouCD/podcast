@@ -30,7 +30,7 @@ func GetHTMLTemplateManager(l int) *HTMLTemplateManager {
 }
 
 func (h *HTMLTemplateManager) RenderFromJSON(ctx context.Context, rss *models.RssContent) (string, error) {
-	//nolint:modernize
+	//nolint:modernize // 从 LLMResult 反序列化的 JSON 对象，保持 map[string]interface{}
 	var jsonData map[string]interface{}
 	err := json.Unmarshal([]byte(rss.LLMResult), &jsonData)
 	if err != nil {
@@ -60,7 +60,6 @@ func (h *HTMLTemplateManager) RenderFromJSON(ctx context.Context, rss *models.Rs
 func (h *HTMLTemplateManager) renderLlmResult(ctx context.Context, rss *models.RssContent) (string, error) {
 	tpl := template.Must(template.New("defaultTmpl").Funcs(funcMap).Parse(defaultTmpl))
 
-	//nolint:all
 	type llmResult struct {
 		Title      string `json:"Title"`
 		Date       string `json:"Date"`

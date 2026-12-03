@@ -152,7 +152,7 @@ func TestCreateEmbeddings_DimensionFallback(t *testing.T) {
 // fakeClient 测试用 embedClient
 type fakeClient struct{ vec []float32 }
 
-func (f *fakeClient) embed(ctx context.Context, texts []string) ([][]float32, error) {
+func (f *fakeClient) embed(_ context.Context, _ []string) ([][]float32, error) {
 	return [][]float32{f.vec}, nil
 }
 

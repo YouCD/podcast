@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"podcast/config"
@@ -15,6 +16,8 @@ import (
 	"github.com/youcd/toolkit/log"
 	"gorm.io/gorm"
 )
+
+var errContainerClose = errors.New("关闭容器时发生错误")
 
 // Container 依赖注入容器：持有 config、db、DAO、Service，供路由与 cmd 使用
 type Container struct {
@@ -83,7 +86,7 @@ func New(ctx context.Context, cfg *config.Config, db *gorm.DB) (*Container, erro
 	}
 	c.LLM = models
 
-	c.PgVector = pgvector.NewPgVector(context.Background(), cfg.Database.PostgreSQL.ToPgVector())
+	c.PgVector = pgvector.NewPgVector(ctx, cfg.Database.PostgreSQL.ToPgVector())
 	c.MCPConfig = &agent.MCPConfig{
 		HostPort: cfg.Global.HostPort,
 		Token:    cfg.Global.Token,
@@ -116,7 +119,7 @@ func (c *Container) Close(ctx context.Context) error {
 		for _, e := range errs {
 			log.WithCtx(ctx).Error(e)
 		}
-		return fmt.Errorf("关闭容器时发生 %d 个错误", len(errs))
+		return fmt.Errorf("%w，共 %d 个错误: %v", errContainerClose, len(errs), errs)
 	}
 	return nil
 }

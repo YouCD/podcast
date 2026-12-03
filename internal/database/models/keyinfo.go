@@ -2,7 +2,7 @@ package models
 
 import "time"
 
-//nolint:tagliatelle
+//nolint:tagliatelle // 字段命名与数据库列名保持一致
 type KeyInfo struct {
 	ID        int        `gorm:"primaryKey;autoIncrement" json:"id"`
 	KeyName   string     `gorm:"type:varchar(100);not null;comment:键名" json:"key_name"`

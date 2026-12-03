@@ -26,7 +26,7 @@ func main() {
 	defer d.Close()
 	ctx := context.Background()
 
-	dql := ""
+	var dql string
 	switch {
 	case *name != "":
 		dql = fmt.Sprintf(`{ q(func: eq(name, %q)) { uid expand(_all_) { uid name } } }`, *name)

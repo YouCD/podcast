@@ -18,7 +18,7 @@ import (
 var initializationCmd = &cobra.Command{
 	Use:   "init",
 	Short: "初始化系统",
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 		if cmd.Name() == "version" {
 			return
 		}
@@ -35,7 +35,7 @@ var initializationCmd = &cobra.Command{
 		loadedCfg = cfg
 		loadedDB = db
 	},
-	Run: func(cmd *cobra.Command, args []string) {
+	Run: func(cmd *cobra.Command, _ []string) {
 		ctx := cmd.Context()
 		log.WithCtx(ctx).Info("[初始化] 开始初始化系统")
 

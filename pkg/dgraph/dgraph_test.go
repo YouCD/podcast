@@ -21,9 +21,9 @@ func init() {
 		panic(err)
 	}
 	log.WithCtx(context.Background()).Infof("%#v", c)
-	//models.Init()
+	// models.Init()
 	//// 初始化Redis客户端
-	//if err := pkg.InitRedisClient(); err != nil {
+	// if err := pkg.InitRedisClient(); err != nil {
 	//	log.Errorf("警告: Redis初始化失败: %v", err)
 	//}
 }
@@ -40,11 +40,11 @@ func TestDgraph_Insert(t *testing.T) {
 		t.Errorf("New() error = %v", err)
 		return
 	}
-	//err = d.QueryOne(context.Background(), "浙江阿里巴巴云计算有限公司")
-	//if err != nil {
-	//	t.Errorf("QueryOne() error = %v", err)
-	//	return
-	//}
+	// err = d.QueryOne(context.Background(), "浙江阿里巴巴云计算有限公司")
+	// if err != nil {
+	// 	t.Errorf("QueryOne() error = %v", err)
+	// 	return
+	// }
 	for _, content := range resuklt {
 		var payload types.DgraphPayload
 
@@ -56,12 +56,12 @@ func TestDgraph_Insert(t *testing.T) {
 		if len(payload.Set) == 0 {
 			continue
 		}
-		//for _, item := range payload.Set {
-		//	if item.DgraphType == "" {
-		//		fmt.Println(content.ID)
-		//		continue
-		//	}
-		//}
+		// for _, item := range payload.Set {
+		// 	if item.DgraphType == "" {
+		// 		fmt.Println(content.ID)
+		// 		continue
+		// 	}
+		// }
 		/*
 			["xAI实验室","埃隆·马斯克的AI公司","xAI公司"]
 		*/

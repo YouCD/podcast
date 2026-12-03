@@ -8,7 +8,7 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
-//nolint:modernize
+//nolint:modernize // 模板函数需要 interface{} 以反射任意类型
 var (
 	funcMap = template.FuncMap{
 		"typeOf": func(v interface{}) string {
@@ -55,9 +55,7 @@ var (
 )
 
 // getKind 辅助函数
-//
-//nolint:all
-func getKind(v interface{}) string {
+func getKind(v any) string {
 	if v == nil {
 		return "invalid"
 	}
@@ -68,5 +66,9 @@ func getKind(v interface{}) string {
 
 // 自定义函数：数字转字母 (0->A, 1->B, ...)
 func toLetter(i int) string {
-	return string(rune('A' + i))
+	const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	if i < 0 || i >= len(letters) {
+		return ""
+	}
+	return letters[i : i+1]
 }

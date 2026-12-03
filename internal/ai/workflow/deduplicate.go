@@ -83,14 +83,13 @@ func (d *Deduplicator) embeddingDedup(ctx context.Context, rss []*types.RSSItem)
 		if b {
 			log.WithCtx(ctx).Debugw("embedding_dedup", "MD5", item.MD5, "title", item.Title, "cache", "hit")
 			continue
-		} else {
-			vectorData, err := d.embedder.CreateEmbeddings(ctx, item.Title)
-			if err != nil {
-				log.WithCtx(ctx).Errorw("embedding_create", "MD5", item.MD5, "title", item.Title, "err", err)
-				continue
-			}
-			vector = vectorData
 		}
+		vectorData, err := d.embedder.CreateEmbeddings(ctx, item.Title)
+		if err != nil {
+			log.WithCtx(ctx).Errorw("embedding_create", "MD5", item.MD5, "title", item.Title, "err", err)
+			continue
+		}
+		vector = vectorData
 
 		dedup, title, score, err := d.pgVector.DedupSearch(ctx, vector, d.cfg.PgVector.DedupCollection)
 		if err != nil {

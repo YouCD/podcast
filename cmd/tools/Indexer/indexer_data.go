@@ -96,7 +96,6 @@ func main() {
 			}
 			log.WithCtx(ctx).Infow("AddRssContent", "成功", content.ID)
 		}(content)
-
 	}
 	wg.Wait()
 }

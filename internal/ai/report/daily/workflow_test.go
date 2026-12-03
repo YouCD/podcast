@@ -23,14 +23,13 @@ func init() {
 	}
 }
 
-func TestNew(t *testing.T) {
+func TestNew(_ *testing.T) {
 	ctx := context.Background()
 	location := time.Now().Location()
 
 	ds := []int{4, 8, 9}
 
 	for _, d := range ds {
-
 		// 23 24 26 27 28 29 30
 		startDate := time.Date(2026, 10, d, 0, 0, 0, 0, location)
 		endDate := time.Date(2026, 10, d, 23, 59, 59, 0, location)

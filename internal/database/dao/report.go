@@ -2,7 +2,6 @@ package dao
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"podcast/internal/database/models"
@@ -28,7 +27,7 @@ type ReportDao interface {
 	GetRepoByQuestion(ctx context.Context, question string) (*models.Report, error)
 
 	// UpdateByFields 根据ID更新报告的指定字段
-	//nolint:modernize
+	//nolint:modernize // map[string]interface{} 是 GORM Updates 的入参类型
 	UpdateByFields(ctx context.Context, field FieldKv, updates map[string]interface{}) error
 }
 
@@ -93,9 +92,7 @@ func (r *reportDao) GetRepoByQuestion(ctx context.Context, question string) (*mo
 }
 
 // UpdateByFields 根据ID更新报告的指定字段
-//
-//nolint:all
-func (r *reportDao) UpdateByFields(ctx context.Context, field FieldKv, updates map[string]interface{}) error {
-	err := r.db.Model(&models.Report{}).WithContext(ctx).Where(fmt.Sprintf("%s = ?", field.Field), field.Value).Updates(updates).Error
+func (r *reportDao) UpdateByFields(ctx context.Context, field FieldKv, updates map[string]any) error {
+	err := r.db.Model(&models.Report{}).WithContext(ctx).Where(field.Field+" = ?", field.Value).Updates(updates).Error
 	return err
 }

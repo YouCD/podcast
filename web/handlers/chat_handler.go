@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 
@@ -13,6 +15,7 @@ import (
 	"podcast/pkg/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/youcd/toolkit/log"
 	"gorm.io/gorm"
 )
 
@@ -33,21 +36,6 @@ func NewChatHandler(chatService *service.ChatService, ragCfg *agent.RAGAgentConf
 	return &ChatHandler{chatService: chatService, ragCfg: ragCfg, llmInfo: llmInfo}
 }
 
-// getAgent 获取共享的 RAG Agent（首次调用时创建；创建失败不缓存，下次重试）
-func (h *ChatHandler) getAgent(ctx context.Context) (*agent.RAGAgent, error) {
-	h.agentMu.Lock()
-	defer h.agentMu.Unlock()
-	if h.ragAgent != nil {
-		return h.ragAgent, nil
-	}
-	ragAgent, err := agent.NewAgent(ctx, h.ragCfg)
-	if err != nil {
-		return nil, err
-	}
-	h.ragAgent = ragAgent
-	return ragAgent, nil
-}
-
 // GetChatHistory 根据会话ID获取聊天记录
 // (原 GetChatRecordBySessionID)
 // 功能：获取单个会话的完整历史（元数据 + 所有消息）
@@ -61,7 +49,7 @@ func (h *ChatHandler) GetChatHistory(c *gin.Context) {
 	// 1. 获取会话元信息，并进行权限验证
 	session, err := h.chatService.GetSessionBySessionID(c.Request.Context(), sessionID)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			ErrorWithMessage(c, "Chat session not found")
 		} else {
 			ErrorWithMessage(c, err.Error())
@@ -70,7 +58,8 @@ func (h *ChatHandler) GetChatHistory(c *gin.Context) {
 	}
 
 	userID, exists := c.Get("userID")
-	if !exists || session.UserID != userID.(int) {
+	uid, ok := userID.(int)
+	if !exists || !ok || session.UserID != uid {
 		ErrorWithMessage(c, "Permission denied")
 		return
 	}
@@ -96,12 +85,13 @@ func (h *ChatHandler) GetChatHistory(c *gin.Context) {
 // 功能：获取用户所有会话的元数据列表，不包含具体消息内容
 func (h *ChatHandler) GetChatSessions(c *gin.Context) {
 	userID, exists := c.Get("userID")
-	if !exists {
+	uid, ok := userID.(int)
+	if !exists || !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
 		return
 	}
 
-	sessions, err := h.chatService.GetSessionsByUserID(c.Request.Context(), userID.(int))
+	sessions, err := h.chatService.GetSessionsByUserID(c.Request.Context(), uid)
 	if err != nil {
 		ErrorWithMessage(c, err.Error())
 		return
@@ -115,7 +105,8 @@ func (h *ChatHandler) GetChatSessions(c *gin.Context) {
 // 功能：将“创建会话”逻辑独立出来，由后端生成唯一的 SessionID
 func (h *ChatHandler) CreateNewSession(c *gin.Context) {
 	userID, exists := c.Get("userID")
-	if !exists {
+	uid, ok := userID.(int)
+	if !exists || !ok {
 		ErrorWithMessage(c, "User not authenticated")
 		return
 	}
@@ -128,7 +119,7 @@ func (h *ChatHandler) CreateNewSession(c *gin.Context) {
 
 	newSession := &models.ChatSession{
 		SessionID: sessionID,
-		UserID:    userID.(int),
+		UserID:    uid,
 		Title:     "新会话", // 默认标题
 	}
 
@@ -153,7 +144,7 @@ func (h *ChatHandler) DeleteChatSession(c *gin.Context) {
 	// 1. 权限验证
 	existingRecord, err := h.chatService.GetSessionBySessionID(c.Request.Context(), sessionID)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			ErrorWithMessage(c, "Chat session not found")
 		} else {
 			ErrorWithMessage(c, err.Error())
@@ -162,7 +153,8 @@ func (h *ChatHandler) DeleteChatSession(c *gin.Context) {
 	}
 
 	userID, exists := c.Get("userID")
-	if !exists || existingRecord.UserID != userID.(int) {
+	uid, ok := userID.(int)
+	if !exists || !ok || existingRecord.UserID != uid {
 		ErrorWithMessage(c, "Permission denied")
 		return
 	}
@@ -189,7 +181,7 @@ func (h *ChatHandler) ChangeTitle(c *gin.Context) {
 	// 1. 权限验证
 	session, err := h.chatService.GetSessionBySessionID(c.Request.Context(), req.SessionID)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			ErrorWithMessage(c, "Chat session not found")
 		} else {
 			ErrorWithMessage(c, err.Error())
@@ -197,7 +189,8 @@ func (h *ChatHandler) ChangeTitle(c *gin.Context) {
 		return
 	}
 	userID, exists := c.Get("userID")
-	if !exists || session.UserID != userID.(int) {
+	uid, ok := userID.(int)
+	if !exists || !ok || session.UserID != uid {
 		ErrorWithMessage(c, "Permission denied")
 		return
 	}
@@ -237,7 +230,8 @@ func (h *ChatHandler) SendMessage(c *gin.Context) {
 		return
 	}
 	userID, exists := c.Get("userID")
-	if !exists || session.UserID != userID.(int) {
+	uid, ok := userID.(int)
+	if !exists || !ok || session.UserID != uid {
 		ErrorWithMessage(c, "Permission denied")
 		return
 	}
@@ -277,7 +271,24 @@ func (h *ChatHandler) SendMessage(c *gin.Context) {
 
 	// 4. (可选但推荐) 更新会话的 UpdatedAt 时间戳，使其在列表中置顶
 	session.UpdatedAt = newMessage.CreatedAt
-	h.chatService.UpdateSession(c.Request.Context(), session)
+	if err := h.chatService.UpdateSession(c.Request.Context(), session); err != nil {
+		log.WithCtx(c.Request.Context()).Warnf("更新会话时间戳失败: %v", err)
+	}
 
 	Success(c, newMessage)
+}
+
+// getAgent 获取共享的 RAG Agent（首次调用时创建；创建失败不缓存，下次重试）
+func (h *ChatHandler) getAgent(ctx context.Context) (*agent.RAGAgent, error) {
+	h.agentMu.Lock()
+	defer h.agentMu.Unlock()
+	if h.ragAgent != nil {
+		return h.ragAgent, nil
+	}
+	ragAgent, err := agent.NewAgent(ctx, h.ragCfg)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 RAG Agent 失败: %w", err)
+	}
+	h.ragAgent = ragAgent
+	return ragAgent, nil
 }

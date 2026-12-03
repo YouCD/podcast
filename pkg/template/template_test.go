@@ -42,9 +42,11 @@ func mainA() {
 }
 
 func init() {
-	config.LoadAppConfig("/home/ycd/self_data/source_code/podcast/config/config.yaml")
+	if _, err := config.LoadAppConfig("/home/ycd/self_data/source_code/podcast/config/config.yaml"); err != nil {
+		panic(err)
+	}
 }
 
-func Test_mainA(t *testing.T) {
+func Test_mainA(_ *testing.T) {
 	mainA()
 }

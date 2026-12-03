@@ -3,6 +3,7 @@ package daily
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,11 @@ import (
 
 	"github.com/cloudwego/eino-ext/libs/acl/openai"
 	"github.com/youcd/toolkit/log"
+)
+
+var (
+	errNoDialogueParsed = errors.New("未解析到任何对话内容")
+	errPodcastFormat    = errors.New("播客脚本格式错误")
 )
 
 // PodcastDialogue 播客对话单元
@@ -39,7 +45,7 @@ func parsePodcastJSON(jsonStr string) (string, error) {
 	}
 
 	if len(lines) == 0 {
-		return "", fmt.Errorf("未解析到任何对话内容")
+		return "", errNoDialogueParsed
 	}
 
 	return strings.Join(lines, "\n"), nil
@@ -77,7 +83,7 @@ func generatePodcastContent(ctx context.Context, state *graphState) (*graphState
 			if strings.HasPrefix(strings.TrimSpace(output), "[S1]") || strings.HasPrefix(strings.TrimSpace(output), "[S2]") {
 				return output, nil
 			}
-			return "", fmt.Errorf("播客脚本格式错误(%v)，请返回JSON对话数组或[S1]/[S2]开头的纯文本", perr)
+			return "", fmt.Errorf("%w，请返回JSON对话数组或[S1]/[S2]开头的纯文本: %w", errPodcastFormat, perr)
 		},
 		3, 5, 0, true, openai.ChatCompletionResponseFormatTypeText)
 	if err != nil {

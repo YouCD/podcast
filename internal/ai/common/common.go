@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,10 +19,16 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
+var (
+	errModelGenCommon  = errors.New("模型生成调用失败")
+	errCreateChatModel = errors.New("创建聊天模型失败")
+	errCtxDoneGenerate = errors.New("生成期间上下文结束")
+)
+
 func ModelGenerate(ctx context.Context, model model.ToolCallingChatModel, input []*schema.Message) (string, error) {
 	msg, err := model.Generate(ctx, input)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errModelGenCommon, err)
 	}
 	return msg.Content, nil
 }
@@ -31,7 +38,7 @@ func RunModelGenerate(ctx context.Context, llmInfo *types.LLMInfo, msgName strin
 	var llmResult string
 	var success bool
 
-	for attempt := 0; attempt < attemptTotal; attempt++ {
+	for attempt := range attemptTotal {
 		if attempt > 0 {
 			// 指数退避：2s, 4s, 8s
 			backoff := time.Duration(1<<attempt) * time.Second
@@ -111,7 +118,7 @@ func RunModelGenerateReAct(
 ) (string, *types.LLMInfo, error) {
 	chatModel, err := pkg.NewChatModel(ctx, llmInfo, responseFormat, enableThinking)
 	if err != nil {
-		return "", llmInfo, err
+		return "", llmInfo, fmt.Errorf("%w: %w", errCreateChatModel, err)
 	}
 
 	messages := make([]*schema.Message, 0, len(initialInput)+maxAttempts*2)
@@ -122,7 +129,7 @@ func RunModelGenerateReAct(
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		var msg *schema.Message
-		for t := 0; t < transportRetries; t++ {
+		for t := range transportRetries {
 			if t > 0 {
 				// 指数退避：2s, 4s, 8s, 16s
 				backoff := time.Duration(1<<t) * time.Second
@@ -130,7 +137,7 @@ func RunModelGenerateReAct(
 				select {
 				case <-time.After(backoff):
 				case <-ctx.Done():
-					return lastOutput, llmInfo, ctx.Err()
+					return lastOutput, llmInfo, fmt.Errorf("%w: %w", errCtxDoneGenerate, ctx.Err())
 				}
 			}
 
@@ -149,7 +156,7 @@ func RunModelGenerateReAct(
 			log.WithCtx(ctx).Errorw(msgName, "provider", llmInfo, "attempt", attempt, "transport", t+1, "err", err)
 		}
 		if err != nil {
-			return lastOutput, llmInfo, err
+			return lastOutput, llmInfo, fmt.Errorf("%w: %w", errModelGenCommon, err)
 		}
 
 		output := strings.TrimSpace(msg.Content)

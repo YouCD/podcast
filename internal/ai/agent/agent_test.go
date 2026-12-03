@@ -14,6 +14,13 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+var (
+	errMockQueueEmpty  = errors.New("mockChatModel: 响应队列已空")
+	errInvalidToolArgs = errors.New("invalid tool args")
+	errToolBroken      = errors.New("tool broken")
+	errReactModel      = errors.New("react model error")
+)
+
 // ==================== Mock 基础设施 ====================
 
 // mockResponse 队列式 LLM 响应
@@ -37,24 +44,6 @@ func newMockChatModel(responses ...string) *mockChatModel {
 	return &mockChatModel{responses: q}
 }
 
-func (m *mockChatModel) next() mockResponse {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.calls++
-	if len(m.responses) == 0 {
-		return mockResponse{err: errors.New("mockChatModel: 响应队列已空")}
-	}
-	r := m.responses[0]
-	m.responses = m.responses[1:]
-	return r
-}
-
-func (m *mockChatModel) callCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.calls
-}
-
 func (m *mockChatModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	r := m.next()
 	if r.err != nil {
@@ -73,6 +62,24 @@ func (m *mockChatModel) Stream(_ context.Context, _ []*schema.Message, _ ...mode
 
 func (m *mockChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	return m, nil
+}
+
+func (m *mockChatModel) next() mockResponse {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	if len(m.responses) == 0 {
+		return mockResponse{err: errMockQueueEmpty}
+	}
+	r := m.responses[0]
+	m.responses = m.responses[1:]
+	return r
+}
+
+func (m *mockChatModel) callCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
 }
 
 // mockTool 实现 tool.InvokableTool
@@ -98,7 +105,7 @@ func (t *mockTool) InvokableRun(ctx context.Context, argsInJSON string, _ ...too
 	t.mu.Unlock()
 	// 与真实工具一致：先解析 JSON 参数，非法参数直接报错
 	if !json.Valid([]byte(argsInJSON)) {
-		return "", fmt.Errorf("invalid tool args: %s", argsInJSON)
+		return "", fmt.Errorf("%w: %s", errInvalidToolArgs, argsInJSON)
 	}
 	return t.run(ctx, argsInJSON)
 }
@@ -112,7 +119,7 @@ func (t *mockTool) CallCount() int {
 // newTestAgent 构建带 mock 工具的 PlanExecuteAgent
 func newTestAgent(t *testing.T, cm *mockChatModel, tools ...tool.BaseTool) *PlanExecuteAgent {
 	t.Helper()
-	a, err := NewPlanExecuteAgent(&PlanExecuteAgentConfig{
+	a, err := NewPlanExecuteAgent(context.Background(), &PlanExecuteAgentConfig{
 		ChatModel: cm,
 		Tools:     tools,
 		MaxReplan: 3,
@@ -295,7 +302,7 @@ func TestBuildExecutionPrompt(t *testing.T) {
 }
 
 func TestInvokeTool(t *testing.T) {
-	good := newMockTool("t", "d", func(ctx context.Context, args string) (string, error) { return "ok:" + args, nil })
+	good := newMockTool("t", "d", func(_ context.Context, args string) (string, error) { return "ok:" + args, nil })
 	if r, err := invokeTool(context.Background(), good, `{"a":1}`); err != nil || r != `ok:{"a":1}` {
 		t.Errorf("invokeTool(good) = %q, %v", r, err)
 	}
@@ -362,7 +369,7 @@ func TestPlannerReplanMergesCompleted(t *testing.T) {
 const planOneStep = `{"steps":[{"id":1,"description":"d","tool_name":"%s","tool_args":"%s","reason":"r"}]}`
 
 func TestPlanExecute_Run_DirectTool(t *testing.T) {
-	tool := newMockTool("good_tool", "good", func(ctx context.Context, args string) (string, error) {
+	tool := newMockTool("good_tool", "good", func(_ context.Context, args string) (string, error) {
 		return "TOOL_RESULT:" + args, nil
 	})
 	cm := newMockChatModel(
@@ -393,7 +400,7 @@ func TestPlanExecute_Run_DirectTool(t *testing.T) {
 }
 
 func TestPlanExecute_Run_ReActFallback(t *testing.T) {
-	tool := newMockTool("good_tool", "good", func(ctx context.Context, args string) (string, error) {
+	tool := newMockTool("good_tool", "good", func(_ context.Context, _ string) (string, error) {
 		return "SHOULD_NOT_REACH", nil
 	})
 	cm := newMockChatModel(
@@ -425,10 +432,10 @@ func TestPlanExecute_Run_ReActFallback(t *testing.T) {
 }
 
 func TestPlanExecute_Run_Replan(t *testing.T) {
-	badTool := newMockTool("bad_tool", "bad", func(ctx context.Context, args string) (string, error) {
-		return "", errors.New("tool broken")
+	badTool := newMockTool("bad_tool", "bad", func(_ context.Context, _ string) (string, error) {
+		return "", errToolBroken
 	})
-	goodTool := newMockTool("good_tool", "good", func(ctx context.Context, args string) (string, error) {
+	goodTool := newMockTool("good_tool", "good", func(_ context.Context, _ string) (string, error) {
 		return "GOOD_RESULT", nil
 	})
 
@@ -440,7 +447,7 @@ func TestPlanExecute_Run_Replan(t *testing.T) {
 	)
 	// 第二次 LLM 调用（ReAct 兜底）返回错误，迫使步骤失败
 	cm.mu.Lock()
-	cm.responses[1] = mockResponse{err: errors.New("react model error")}
+	cm.responses[1] = mockResponse{err: errReactModel}
 	cm.mu.Unlock()
 
 	a := newTestAgent(t, cm, badTool, goodTool)
@@ -466,7 +473,7 @@ func TestPlanExecute_Run_Replan(t *testing.T) {
 
 func TestPlanExecute_Run_EmptyPlan(t *testing.T) {
 	cm := newMockChatModel(`{"steps": []}`, "GREETING_ANSWER")
-	tool := newMockTool("t", "d", func(ctx context.Context, args string) (string, error) { return "x", nil })
+	tool := newMockTool("t", "d", func(_ context.Context, _ string) (string, error) { return "x", nil })
 	a := newTestAgent(t, cm, tool)
 
 	msg, err := a.Run(context.Background(), schema.UserMessage("你好"), nil)

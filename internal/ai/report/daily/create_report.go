@@ -14,7 +14,7 @@ import (
 
 func createReport(ctx context.Context, reportID int, sTime, eTime time.Time) (*graphState, error) {
 	if !sTime.IsZero() && !eTime.IsZero() {
-		question := fmt.Sprintf("日报-%s", sTime.Format("2006-01-02"))
+		question := "日报-" + sTime.Format("2006-01-02")
 
 		// 检查是否已存在同日的报告：存在则原地更新，避免重复插入
 		reportDao := dao.NewReportDao(models.GetDb())
@@ -70,7 +70,7 @@ func getExistingReport(ctx context.Context, id int) (*models.Report, time.Time, 
 		yesterday := time.Now().AddDate(0, 0, -1)
 		startDate = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, yesterday.Location())
 		endDate = time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 23, 59, 59, 0, yesterday.Location())
-		question = fmt.Sprintf("日报-%s", yesterday.Format("2006-01-02"))
+		question = "日报-" + yesterday.Format("2006-01-02")
 
 		byQuestion, err := reportDao.GetRepoByQuestion(ctx, question)
 		if err == nil {

@@ -8,9 +8,9 @@ import (
 
 // Response 定义统一响应结构体
 type Response struct {
-	Code    int         `json:"code"`
-	Message string      `json:"message"`
-	Data    interface{} `json:"data,omitempty"` // 使用omitempty避免空数据时返回null
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"` // 使用omitempty避免空数据时返回null
 }
 
 // 定义常用状态码常量
@@ -24,7 +24,7 @@ const (
 )
 
 // Success 成功响应 - 带数据
-func Success(c *gin.Context, data interface{}) {
+func Success(c *gin.Context, data any) {
 	c.JSON(http.StatusOK, Response{
 		Code:    SUCCESS,
 		Message: "success",
@@ -41,9 +41,9 @@ func ErrorWithMessage(c *gin.Context, message string) {
 	})
 }
 
-func SuccessWithMessageCode(c *gin.Context, Code int, message string) {
+func SuccessWithMessageCode(c *gin.Context, code int, message string) {
 	c.JSON(http.StatusOK, Response{
-		Code:    Code,
+		Code:    code,
 		Message: message,
 		Data:    struct{}{},
 	})

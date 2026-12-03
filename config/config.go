@@ -35,7 +35,7 @@ type Database struct {
 	Dgraph     string      `json:"dgraph" yaml:"dgraph"`
 }
 
-// PostgreSQL PostgreSQL 数据库配置
+// PostgreSQL 数据库配置
 type PostgreSQL struct {
 	Host            string  `json:"host" yaml:"host"`
 	Port            int     `json:"port" yaml:"port"`

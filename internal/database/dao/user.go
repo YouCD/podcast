@@ -3,7 +3,7 @@ package dao
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
+	"encoding/hex"
 
 	"podcast/internal/database/models"
 
@@ -41,13 +41,6 @@ type userDao struct {
 // NewUserDao 创建 UserDao（依赖注入 *gorm.DB）
 func NewUserDao(db *gorm.DB) UserDao {
 	return &userDao{db: db}
-}
-
-// hashPassword 对密码进行加盐哈希
-func (dao *userDao) hashPassword(password, salt string) string {
-	data := []byte(password + salt)
-	hash := sha256.Sum256(data)
-	return fmt.Sprintf("%x", hash)
 }
 
 // Create 创建新的User，会自动对密码进行加盐处理
@@ -98,4 +91,11 @@ func (dao *userDao) Authenticate(ctx context.Context, name, password, slat strin
 	var user models.User
 	err := dao.db.Model(&models.User{}).WithContext(ctx).Where("name = ? AND password = ?", name, hashedPassword).First(&user).Error
 	return &user, err
+}
+
+// hashPassword 对密码进行加盐哈希
+func (dao *userDao) hashPassword(password, salt string) string {
+	data := []byte(password + salt)
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
 }

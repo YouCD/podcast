@@ -28,7 +28,7 @@ func NewEngine(ctx context.Context, cfg *types.RagConfig) (*Engine, error) {
 	// 初始化 embedder
 	embedder, err := embedding.NewEmbedder(ctx, cfg.Embedding)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("初始化 embedder 失败: %w", err)
 	}
 
 	// 初始化 pgvector

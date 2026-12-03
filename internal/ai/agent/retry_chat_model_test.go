@@ -23,21 +23,33 @@ func TestTruncateResult(t *testing.T) {
 	}
 }
 
+var (
+	errRateLimit429    = errors.New("HTTP 429 Too Many Requests")
+	errRateLimitEx     = errors.New("rate limit exceeded")
+	errThrottling      = errors.New("Throttling.RateQuota: Too many requests")
+	errQuotaExceeded   = errors.New("quota exceeded for this model")
+	errRPMLimit        = errors.New("requests per minute limit reached")
+	err429             = errors.New("429")
+	errConnRefused     = errors.New("connection refused")
+	errInvalidAPIKey   = errors.New("invalid api key")
+	errCtxDeadlineExcd = errors.New("context deadline exceeded")
+)
+
 func TestIsRetryableRateLimit(t *testing.T) {
 	cases := []struct {
 		err  error
 		want bool
 	}{
 		{nil, false},
-		{errors.New("HTTP 429 Too Many Requests"), true},
-		{errors.New("rate limit exceeded"), true},
-		{errors.New("Throttling.RateQuota: Too many requests"), true},
-		{errors.New("quota exceeded for this model"), true},
-		{errors.New("requests per minute limit reached"), true},
-		{errors.New("429"), true},
-		{errors.New("connection refused"), false},
-		{errors.New("invalid api key"), false},
-		{errors.New("context deadline exceeded"), false},
+		{errRateLimit429, true},
+		{errRateLimitEx, true},
+		{errThrottling, true},
+		{errQuotaExceeded, true},
+		{errRPMLimit, true},
+		{err429, true},
+		{errConnRefused, false},
+		{errInvalidAPIKey, false},
+		{errCtxDeadlineExcd, false},
 	}
 	for _, c := range cases {
 		if got := isRetryableRateLimit(c.err); got != c.want {

@@ -35,7 +35,7 @@ func generateContent(ctx context.Context, state *graphState) (*graphState, error
 
 	format, err := newGenMarkdownSummaryTemplate().Format(ctx, map[string]any{"content": concatenatedContent.String()})
 	if err != nil {
-		return state, err
+		return state, fmt.Errorf("格式化内容模板失败: %w", err)
 	}
 	llmResult, llmInfo, err := common.RunModelGenerateReAct(ctx, state.llmInfo, "generateContent", format,
 		func(output string) (string, error) {
@@ -47,7 +47,7 @@ func generateContent(ctx context.Context, state *graphState) (*graphState, error
 		3, 5, 0, false, openai.ChatCompletionResponseFormatTypeText)
 	if err != nil {
 		log.WithCtx(ctx).Errorw("generateContent", "provider", llmInfo, "llmResult", llmResult, "err", err)
-		return state, err
+		return state, fmt.Errorf("运行内容生成失败: %w", err)
 	}
 	state.Report.Content = llmResult
 	log.WithCtx(ctx).Infof("Markdown 内容生成完成")

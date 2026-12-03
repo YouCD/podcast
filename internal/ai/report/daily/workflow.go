@@ -2,6 +2,7 @@ package daily
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/youcd/toolkit/log"
 )
+
+var errNoStatesToMerge = errors.New("no states to merge")
 
 // graphState 全局状态（用于节点间共享数据）
 type graphState struct {
@@ -27,7 +30,7 @@ func init() {
 	// 由于所有节点共享同一个 state 对象，合并时只需返回其中一个即可
 	compose.RegisterValuesMergeFunc(func(states []*graphState) (*graphState, error) {
 		if len(states) == 0 {
-			return nil, fmt.Errorf("no states to merge")
+			return nil, errNoStatesToMerge
 		}
 		// 返回第一个 state（所有 state 实际上是同一个对象）
 		return states[0], nil
@@ -86,8 +89,8 @@ func buildDailyWorkflow(cfg *types.Podcast, llmInfo *types.LLMInfo, sTime, eTime
 	// 6. generate_podcast_content -> generate_podcast_video
 	_ = graph.AddEdge("generate_podcast_content", "generate_podcast_video")
 
-	// 7. generate_html 和 generate_podcast_video 都连接到 save_report
-	// save_report 会等待两个分支都完成后执行
+	// 7. generate_html 和 generate_podcast_video 都连接到保存节点
+	// save_report 节点会等待两个分支都完成后执行
 	// 即使播客生成失败（节点内部处理错误返回 nil），工作流也能继续执行到 save_report
 	_ = graph.AddEdge("generate_html", "save_report")
 	_ = graph.AddEdge("generate_podcast_video", "save_report")

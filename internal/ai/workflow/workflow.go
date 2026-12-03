@@ -102,6 +102,45 @@ func NewRSSWorkflow(ctx context.Context, cfg *types.RagConfig, llmInfo *types.LL
 	}, nil
 }
 
+func (w *RSSWorkflow) Compile(ctx context.Context) (compose.Runnable[[]*types.RSSSource, []*types.RSSItem], error) {
+	workflow := w.buildGraph()
+	runnable, err := workflow.Compile(ctx)
+	if err != nil {
+		log.WithCtx(ctx).Error(err)
+		return nil, fmt.Errorf("编译工作流失败：%w", err)
+	}
+	return runnable, nil
+}
+
+// Close 关闭工作流资源
+func (w *RSSWorkflow) Close(ctx context.Context) {
+	if w.pgVector != nil {
+		w.pgVector.Close(ctx)
+	}
+}
+
+// StartCacheManager 启动缓存管理 goroutine
+func (w *RSSWorkflow) StartCacheManager(ctx context.Context) {
+	go func() {
+		clearTicker := time.NewTicker(time.Hour)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		defer clearTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				log.WithCtx(ctx).Info("cache goroutine stopped")
+				return
+			case <-ticker.C:
+				log.WithCtx(ctx).Infof("cache size: %d", cacheStore.ItemCount())
+			case <-clearTicker.C:
+				cacheStore.DeleteExpired()
+				log.WithCtx(ctx).Infof("cache size after cleanup: %d", cacheStore.ItemCount())
+			}
+		}
+	}()
+}
+
 // buildGraph 构建工作流图
 func (w *RSSWorkflow) buildGraph() *compose.Graph[[]*types.RSSSource, []*types.RSSItem] {
 	graph := compose.NewGraph[[]*types.RSSSource, []*types.RSSItem]()
@@ -160,46 +199,9 @@ func (w *RSSWorkflow) buildGraph() *compose.Graph[[]*types.RSSSource, []*types.R
 }
 
 // Compile 编译工作流
-func (w *RSSWorkflow) Compile(ctx context.Context) (compose.Runnable[[]*types.RSSSource, []*types.RSSItem], error) {
-	workflow := w.buildGraph()
-	runnable, err := workflow.Compile(ctx)
-	if err != nil {
-		log.WithCtx(ctx).Error(err)
-		return nil, fmt.Errorf("编译工作流失败：%w", err)
-	}
-	return runnable, nil
-}
-
-// Close 关闭工作流资源
-func (w *RSSWorkflow) Close(ctx context.Context) {
-	if w.pgVector != nil {
-		w.pgVector.Close(ctx)
-	}
-}
-
-// StartCacheManager 启动缓存管理 goroutine
-func (w *RSSWorkflow) StartCacheManager(ctx context.Context) {
-	go func() {
-		clearTicker := time.NewTicker(time.Hour)
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		defer clearTicker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				log.WithCtx(ctx).Info("cache goroutine stopped")
-				return
-			case <-ticker.C:
-				log.WithCtx(ctx).Infof("cache size: %d", cacheStore.ItemCount())
-			case <-clearTicker.C:
-				cacheStore.DeleteExpired()
-				log.WithCtx(ctx).Infof("cache size after cleanup: %d", cacheStore.ItemCount())
-			}
-		}
-	}()
-}
 
 // New 创建工作流（兼容旧接口，推荐使用 NewRSSWorkflow）
+//
 // Deprecated: 请使用 NewRSSWorkflow
 func New(ctx context.Context, cfg *types.RagConfig, llmInfo *types.LLMInfo, maxConcurrency ...int64) (compose.Runnable[[]*types.RSSSource, []*types.RSSItem], error) {
 	workflow, err := NewRSSWorkflow(ctx, cfg, llmInfo, maxConcurrency...)

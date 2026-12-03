@@ -17,6 +17,13 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
+var (
+	errBuildReActAgent = errors.New("构建 ReAct Agent 失败")
+	errReActGenerate   = errors.New("ReAct 执行失败")
+	errReActStream     = errors.New("ReAct 流式执行失败")
+	errToolCallCheck   = errors.New("工具调用检查失败")
+)
+
 // AgentMode Agent 运行模式
 type AgentMode string
 
@@ -117,25 +124,15 @@ func (r *RAGAgent) BuildRAGAgent(ctx context.Context) (*react.Agent, error) {
 		},
 		StreamToolCallChecker: toolCallChecker,
 	}
-	return react.NewAgent(ctx, config)
-}
-
-// buildToolsSection 基于已注册工具和策略来源，动态生成 ReAct 提示词的工具详解段落
-func (r *RAGAgent) buildToolsSection(ctx context.Context) string {
-	var infos []*schema.ToolInfo
-	for _, t := range r.tools {
-		info, err := t.Info(ctx)
-		if err != nil {
-			continue
-		}
-		infos = append(infos, info)
+	agent, err := react.NewAgent(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errBuildReActAgent, err)
 	}
-	p := &Planner{strategySrc: r.strategySrc}
-	return p.buildToolsDescription(infos)
+	return agent, nil
 }
 
 // BuildPlanExecuteAgent 构建 Plan-Execute Agent
-func (r *RAGAgent) BuildPlanExecuteAgent(messageHandler func(ctx context.Context, stage string, data map[string]any)) (*PlanExecuteAgent, error) {
+func (r *RAGAgent) BuildPlanExecuteAgent(ctx context.Context, messageHandler func(ctx context.Context, stage string, data map[string]any)) (*PlanExecuteAgent, error) {
 	config := &PlanExecuteAgentConfig{
 		ChatModel:     r.chatModel,
 		Tools:         r.tools,
@@ -143,7 +140,7 @@ func (r *RAGAgent) BuildPlanExecuteAgent(messageHandler func(ctx context.Context
 		MessageHandle: messageHandler,
 		StrategySrc:   r.strategySrc,
 	}
-	return NewPlanExecuteAgent(config)
+	return NewPlanExecuteAgent(ctx, config)
 }
 
 // GetMode 获取当前 Agent 模式
@@ -198,7 +195,11 @@ func (r *RAGAgent) runReAct(ctx context.Context, input *schema.Message, history 
 	if err != nil {
 		return nil, err
 	}
-	return agent.Generate(ctx, append(append([]*schema.Message{}, history...), input))
+	response, err := agent.Generate(ctx, append(append([]*schema.Message{}, history...), input))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errReActGenerate, err)
+	}
+	return response, nil
 }
 
 // streamReAct 使用 ReAct 模式流式执行
@@ -207,12 +208,16 @@ func (r *RAGAgent) streamReAct(ctx context.Context, input *schema.Message, histo
 	if err != nil {
 		return nil, err
 	}
-	return agent.Stream(ctx, append(append([]*schema.Message{}, history...), input))
+	stream, err := agent.Stream(ctx, append(append([]*schema.Message{}, history...), input))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errReActStream, err)
+	}
+	return stream, nil
 }
 
 // runPlanExecute 使用 Plan-Execute 模式执行
 func (r *RAGAgent) runPlanExecute(ctx context.Context, input *schema.Message, history []*schema.Message, messageHandler func(ctx context.Context, stage string, data map[string]any)) (*schema.Message, error) {
-	agent, err := r.BuildPlanExecuteAgent(messageHandler)
+	agent, err := r.BuildPlanExecuteAgent(ctx, messageHandler)
 	if err != nil {
 		return nil, err
 	}
@@ -221,11 +226,25 @@ func (r *RAGAgent) runPlanExecute(ctx context.Context, input *schema.Message, hi
 
 // streamPlanExecute 使用 Plan-Execute 模式流式执行
 func (r *RAGAgent) streamPlanExecute(ctx context.Context, input *schema.Message, history []*schema.Message, messageHandler func(ctx context.Context, stage string, data map[string]any)) (*schema.StreamReader[*schema.Message], error) {
-	agent, err := r.BuildPlanExecuteAgent(messageHandler)
+	agent, err := r.BuildPlanExecuteAgent(ctx, messageHandler)
 	if err != nil {
 		return nil, err
 	}
 	return agent.Stream(ctx, input, history)
+}
+
+// buildToolsSection 基于已注册工具和策略来源，动态生成 ReAct 提示词的工具详解段落
+func (r *RAGAgent) buildToolsSection(ctx context.Context) string {
+	var infos []*schema.ToolInfo
+	for _, t := range r.tools {
+		info, err := t.Info(ctx)
+		if err != nil {
+			continue
+		}
+		infos = append(infos, info)
+	}
+	p := &Planner{strategySrc: r.strategySrc}
+	return p.buildToolsDescription(infos)
 }
 
 func toolCallChecker(ctx context.Context, sr *schema.StreamReader[*schema.Message]) (bool, error) {
@@ -237,7 +256,7 @@ func toolCallChecker(ctx context.Context, sr *schema.StreamReader[*schema.Messag
 				break
 			}
 			log.WithCtx(ctx).Error("stream reader error", err)
-			return false, err
+			return false, fmt.Errorf("%w: %w", errToolCallCheck, err)
 		}
 		if len(msg.ToolCalls) > 0 {
 			return true, nil

@@ -25,10 +25,7 @@ func TestVectorToString(t *testing.T) {
 }
 
 func TestStringToVector(t *testing.T) {
-	got, err := stringToVector("[0.1,-0.25,1.0]")
-	if err != nil {
-		t.Fatalf("stringToVector: %v", err)
-	}
+	got := stringToVector("[0.1,-0.25,1.0]")
 	if len(got) != 3 {
 		t.Fatalf("期望 3 维，得到 %d: %v", len(got), got)
 	}
@@ -40,10 +37,7 @@ func TestStringToVector(t *testing.T) {
 func TestVectorRoundTrip(t *testing.T) {
 	original := []float32{0.123456, -0.789, 0.0, 2.5}
 	s := VectorToString(original)
-	back, err := stringToVector(s)
-	if err != nil {
-		t.Fatalf("stringToVector: %v", err)
-	}
+	back := stringToVector(s)
 	if len(back) != len(original) {
 		t.Fatalf("维度不一致: %d vs %d", len(back), len(original))
 	}

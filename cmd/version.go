@@ -6,7 +6,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // 版本信息由构建时 -ldflags 注入，无法避免包级变量
 var (
 	Version   string
 	commitID  string
@@ -15,7 +15,7 @@ var (
 	buildUser string
 )
 
-//nolint:gochecknoglobals,forbidigo
+//nolint:gochecknoglobals,forbidigo // cobra 命令必须为包级变量且 Run 内打印版本信息
 var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print the version info of " + Name,

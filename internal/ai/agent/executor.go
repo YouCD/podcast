@@ -3,11 +3,19 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/youcd/toolkit/log"
+)
+
+var (
+	errExecutorToolMissing = errors.New("工具不存在")
+	errExecutorRunFailed   = errors.New("工具执行失败")
+	errExecutorInfoFailed  = errors.New("获取工具信息失败")
+	errPlanToolMissing     = errors.New("计划中引用的工具不存在")
 )
 
 // InvokableTool 可调用工具接口
@@ -55,7 +63,7 @@ func (e *Executor) ExecuteStep(ctx context.Context, step *PlanStep) (string, err
 	// 获取工具
 	t, ok := e.tools[step.ToolName]
 	if !ok {
-		err := fmt.Errorf("工具 %s 不存在", step.ToolName)
+		err := fmt.Errorf("%w: %s", errExecutorToolMissing, step.ToolName)
 		step.Status = "failed"
 		step.Result = err.Error()
 		return "", err
@@ -66,7 +74,7 @@ func (e *Executor) ExecuteStep(ctx context.Context, step *PlanStep) (string, err
 	if err != nil {
 		step.Status = "failed"
 		step.Result = fmt.Sprintf("执行失败: %v", err)
-		return "", err
+		return "", fmt.Errorf("%w: %w", errExecutorRunFailed, err)
 	}
 
 	// 更新状态
@@ -105,7 +113,7 @@ func (e *Executor) GetToolInfo(ctx context.Context) ([]*schema.ToolInfo, error) 
 	for _, t := range e.tools {
 		info, err := t.Info(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errExecutorInfoFailed, err)
 		}
 		toolsInfo = append(toolsInfo, info)
 	}
@@ -119,15 +127,15 @@ func (e *Executor) ValidatePlan(plan *Plan) error {
 			continue
 		}
 		if _, ok := e.tools[step.ToolName]; !ok {
-			return fmt.Errorf("计划中引用的工具 '%s' 不存在", step.ToolName)
+			return fmt.Errorf("%w: '%s'", errPlanToolMissing, step.ToolName)
 		}
 	}
 	return nil
 }
 
 // ParseToolArgs 解析工具参数
-func ParseToolArgs(argsJSON string) (map[string]interface{}, error) {
-	var args map[string]interface{}
+func ParseToolArgs(argsJSON string) (map[string]any, error) {
+	var args map[string]any
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return nil, fmt.Errorf("解析工具参数失败: %w", err)
 	}
